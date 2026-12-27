@@ -117,7 +117,7 @@ async function select(id) {
         const options = new Set(['', 'StandardPvE', 'StandardPvP', ...details.presets, configured]);
         presets.replaceChildren(...[...options].map(value => new Option(value || 'Personalizado', value)));
         presets.value = configured;
-        byId('game').value = JSON.stringify(details.game, null, 2);
+        loadWorldSettings(id, details);
         byId('admins').value = details.admins;
         byId('bans').value = details.bans;
         byId('tabs').hidden = false;
@@ -164,7 +164,13 @@ async function save(payload) {
     const id = selected;
     try {
         const result = await api('servers/' + id + '/save', payload);
-        if (selected === id) notice(result.message);
+        if (selected === id) {
+            if (payload.kind === 'host') {
+                const details = await api('servers/' + id + '/details');
+                if (selected === id) loadWorldSettings(id, details);
+            }
+            if (selected === id) notice(result.message);
+        }
         await refresh();
     } catch (error) { notice(error.message, true); }
 }
@@ -221,11 +227,6 @@ byId('general').onsubmit = event => {
     for (const key of ['Port', 'QueryPort', 'MaxConnectedUsers']) value[key] = Number(value[key]);
     for (const key of ['ListOnSteam', 'ListOnEOS']) value[key] = form.elements.namedItem(key).checked;
     save({kind: 'host', value});
-};
-byId('world').onsubmit = event => {
-    event.preventDefault();
-    try { save({kind: 'game', value: JSON.parse(byId('game').value)}); }
-    catch { notice('Revisá la sintaxis del JSON de reglas.', true); }
 };
 byId('access').onsubmit = event => {
     event.preventDefault();

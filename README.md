@@ -21,7 +21,7 @@ La importación registra las rutas. Para iniciar desde el panel, primero cerrá 
 
 - **Detener** y **Reiniciar** solicitan el apagado normal del proceso que arrancó el panel. Los servidores nuevos tienen RCON restringido al equipo local para este fin. Si la instancia no responde por RCON, el panel solicita el cierre desde su consola de Windows en segundo plano.
 - **Crear respaldo** copia la carpeta de datos completa cuando la instancia está detenida. El resultado indica la ubicación del respaldo.
-- **Configuración** edita puertos, visibilidad, contraseña y preset. **Reglas del mundo** edita el JSON de reglas. Seleccioná el preset **Personalizado** para usar esas reglas.
+- **Configuración** edita puertos, visibilidad, contraseña y preset. **Reglas del mundo** permite buscar por nombre o descripción, filtrar por categoría y ajustar los valores con selectores, interruptores y campos numéricos. Si hay un preajuste activo, **Guardar como personalizado** usa sus reglas como base y guarda una copia de las reglas personalizadas anteriores si existían.
 - **Administradores y bloqueos** admite un SteamID64 por línea. Reiniciá la instancia para aplicar los cambios.
 - **Registros** muestra el tramo más reciente del log del servidor o de SteamCMD.
 - Cerrar la ventana apaga el gestor y deja activas las instancias que iniciaste. Al abrirlo de nuevo, podés volver a gestionarlas. Los procesos de servidor y SteamCMD se ejecutan en segundo plano y sus registros se consultan en la ventana.

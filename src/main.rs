@@ -5,6 +5,7 @@ mod manager;
 mod process;
 mod rcon;
 mod updates;
+mod world_settings;
 
 use api::State;
 use manager::{Manager, Result};
@@ -338,6 +339,16 @@ fn asset(request: &Request<Vec<u8>>) -> Response<std::borrow::Cow<'static, [u8]>
             StatusCode::OK,
             "text/javascript; charset=utf-8",
             include_bytes!("../ui/app.js"),
+        ),
+        "/world.js" => (
+            StatusCode::OK,
+            "text/javascript; charset=utf-8",
+            include_bytes!("../ui/world.js"),
+        ),
+        "/world-settings.json" => (
+            StatusCode::OK,
+            "application/json; charset=utf-8",
+            include_bytes!("../ui/world-settings.json"),
         ),
         "/style.css" => (
             StatusCode::OK,

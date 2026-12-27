@@ -5,6 +5,7 @@
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <title>V Rising · Gestor de servidores</title>
 <link rel="stylesheet" href="/style.css">
+<script src="/world.js" defer></script>
 <script src="/app.js" defer></script>
 </head>
 <body>
@@ -44,9 +45,25 @@
 <details><summary>Carpetas de esta instancia</summary><dl><dt>Instalación</dt><dd id="root"></dd><dt>Datos y partida</dt><dd id="data"></dd></dl></details>
 </form>
 <form id="world" class="panel tab" hidden>
-<h2>Reglas del mundo</h2><p>Para aplicar reglas personalizadas, elegí «Personalizado» en Configuración y reiniciá el servidor.</p>
-<label>ServerGameSettings.json<textarea id="game" spellcheck="false" rows="16"></textarea></label>
-<button class="primary">Guardar reglas</button>
+<h2>Reglas del mundo</h2>
+<p>Los cambios se aplican al reiniciar el servidor.</p>
+<p id="world-preset" class="world-preset" hidden></p>
+<div id="world-tools" class="world-tools">
+<div class="world-filters">
+<label for="world-search">Buscar ajustes<input id="world-search" type="search" placeholder="Ej. recolección, clan, castillos" autocomplete="off"></label>
+<label for="world-category">Categoría<select id="world-category"><option value="">Todas las categorías</option></select></label>
+</div>
+<div class="world-toolbar">
+<span id="world-count" role="status"></span>
+<div class="actions">
+<button id="world-reset" type="button" disabled>Descartar cambios</button>
+<button id="world-save" class="primary" type="submit" disabled>Guardar reglas</button>
+</div>
+</div>
+</div>
+<p id="world-status" role="status" hidden></p>
+<p id="world-empty" hidden></p>
+<div id="world-groups"></div>
 </form>
 <form id="access" class="panel tab" hidden>
 <h2>Administradores y bloqueos</h2><p>Ingresá un SteamID64 por línea.</p>

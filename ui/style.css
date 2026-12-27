@@ -211,3 +211,89 @@ dialog .actions { justify-content: flex-end; margin-top: 18px }
 .header-actions button { font-size: 13px; min-height: 33px; padding: 5px 10px }
 #update-dialog p { margin-top: 10px; overflow-wrap: anywhere }
 #update-status { min-height: 22px; color: var(--text) }
+.world-tools {
+    position: sticky;
+    top: 0;
+    z-index: 2;
+    margin: 16px -8px 0;
+    padding: 11px 8px;
+    background: var(--surface);
+    border-bottom: 1px solid var(--line);
+}
+.world-filters {
+    display: grid;
+    grid-template-columns: minmax(170px, 2fr) minmax(140px, 1fr);
+    gap: 12px;
+}
+.world-toolbar {
+    display: flex;
+    flex-wrap: wrap;
+    justify-content: space-between;
+    align-items: center;
+    gap: 8px;
+    color: var(--muted);
+    margin-top: 10px;
+}
+.world-preset, #world-status, #world-empty {
+    margin-top: 14px;
+    padding: 10px 12px;
+    border: 1px solid var(--line);
+    border-radius: 8px;
+    background: var(--raised);
+}
+#world-status { color: var(--danger); overflow-wrap: anywhere }
+.world-rule-group { margin-top: 19px }
+.world-rule-group h3 { margin: 0 0 6px; font-size: 15px }
+.world-rule {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) minmax(0, 205px);
+    gap: 17px;
+    align-items: center;
+    padding: 13px 9px;
+    border-block-end: 1px solid var(--line);
+    border-inline-start: 3px solid transparent;
+}
+.world-rule-dirty {
+    border-inline-start-color: var(--focus);
+    background: #48213566;
+}
+.world-rule label { color: var(--text); font-weight: 650 }
+.world-rule p { font-size: 13px; margin-top: 4px }
+.world-rule-control { display: grid; gap: 4px; justify-items: stretch; min-width: 0 }
+.world-rule-control select { width: 100%; min-width: 0 }
+.world-rule-control small { color: var(--danger) }
+.world-stepper { display: grid; grid-template-columns: 34px minmax(0, 1fr) 34px; gap: 4px }
+.world-stepper button { padding: 0; font-size: 18px }
+.world-number { position: relative; min-width: 0 }
+.world-number input { font-variant-numeric: tabular-nums }
+.world-number:has(span) input { padding-right: 29px }
+.world-number span {
+    position: absolute;
+    right: 10px;
+    top: 50%;
+    transform: translateY(-50%);
+    pointer-events: none;
+    color: var(--muted);
+}
+.world-number input[aria-invalid="true"] { border-color: var(--danger) }
+.world-toggle {
+    position: relative;
+    display: flex;
+    align-items: center;
+    justify-self: end;
+    gap: 8px;
+    min-width: 75px;
+    cursor: pointer;
+}
+.world-toggle input { position: absolute; width: 40px; height: 24px; margin: 0; opacity: 0; cursor: pointer }
+.world-toggle-track { position: relative; width: 40px; height: 24px; border-radius: 14px; border: 1px solid #795161; background: var(--raised) }
+.world-toggle-track::after { content: ""; position: absolute; top: 3px; left: 3px; width: 16px; height: 16px; border-radius: 50%; background: var(--muted) }
+.world-toggle input:checked + .world-toggle-track { background: var(--accent); border-color: var(--accent-line) }
+.world-toggle input:checked + .world-toggle-track::after { left: 19px; background: var(--text) }
+.world-toggle input:focus-visible + .world-toggle-track { outline: 2px solid var(--focus); outline-offset: 2px }
+@media (max-width: 840px) {
+    .world-filters { grid-template-columns: 1fr }
+    .world-rule { grid-template-columns: 1fr; gap: 8px }
+    .world-rule-control { width: min(100%, 260px) }
+    .world-toggle { justify-self: start }
+}

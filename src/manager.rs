@@ -1,4 +1,4 @@
-use crate::{process, rcon};
+use crate::{process, rcon, world_settings};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use std::{
@@ -231,6 +231,103 @@ impl Manager {
         }).collect())
     }
 
+    fn world_overlay(&self, server: &Server, host: &Value) -> Result<Value> {
+        let mut overlay = json!({});
+        if server.defaults(GAME).is_file() {
+            for (key, folder) in [
+                ("GameSettingsPreset", "GameSettingPresets"),
+                ("GameDifficultyPreset", "GameDifficultyPresets"),
+            ] {
+                let name = host[key].as_str().unwrap_or("");
+                if name.is_empty() {
+                    continue;
+                }
+                if !name.chars().all(|c| c.is_ascii_alphanumeric() || c == '_') {
+                    return Err(invalid("El nombre de un preajuste de reglas no es válido."));
+                }
+                let path = server
+                    .root
+                    .join("VRisingServer_Data/StreamingAssets")
+                    .join(folder)
+                    .join(format!("{name}.json"));
+                if !path.is_file() {
+                    return Err(invalid(format!(
+                        "Esta instalación no contiene el preajuste {name}."
+                    )));
+                }
+                merge(&mut overlay, read_json(&path)?);
+            }
+        }
+        Ok(overlay)
+    }
+
+    fn effective_world(&self, server: &Server, host: &Value, overlay: Value) -> Result<Value> {
+        let has_preset = host["GameSettingsPreset"]
+            .as_str()
+            .is_some_and(|preset| !preset.is_empty());
+        let mut game = if has_preset && server.defaults(GAME).is_file() {
+            read_json(&server.defaults(GAME))?
+        } else {
+            server.config(GAME)?
+        };
+        merge(&mut game, overlay);
+        Ok(game)
+    }
+
+    fn save_world(&self, server: &Server, request: &Value) -> Result<()> {
+        let mut host = server.config(HOST)?;
+        let preset = host["GameSettingsPreset"].as_str().unwrap_or("");
+        let difficulty = host["GameDifficultyPreset"].as_str().unwrap_or("");
+        if request["preset"].as_str() != Some(preset)
+            || request["difficulty"].as_str() != Some(difficulty)
+        {
+            return Err(invalid("El preajuste cambió. Volvé a cargar el servidor."));
+        }
+        let converting = !preset.is_empty() || !difficulty.is_empty();
+        if converting && (!server.defaults(GAME).is_file() || request["customize"] != true) {
+            return Err(invalid(
+                "Confirmá el cambio a reglas personalizadas antes de guardar.",
+            ));
+        }
+        let overlay = self.world_overlay(server, &host)?;
+        let effective = self.effective_world(server, &host, overlay.clone())?;
+        let path = server.settings(GAME);
+        let previous = if path.is_file() {
+            Some(fs::read(&path)?)
+        } else {
+            None
+        };
+        let mut rules = if previous.is_some() {
+            read_json(&path)?
+        } else {
+            json!({})
+        };
+        if converting {
+            let mut converted = effective.clone();
+            world_settings::preserve_advanced(&mut converted, rules, &overlay);
+            rules = converted;
+        }
+        world_settings::apply_patch(&effective, &mut rules, &request["changes"])?;
+        if converting && let Some(previous) = &previous {
+            let backup = path.with_extension(format!("antes-de-personalizar-{}.bak", stamp()));
+            write_atomic(&backup, previous)?;
+        }
+        write_json(&path, &rules)?;
+        if converting {
+            host["GameSettingsPreset"] = json!("");
+            host["GameDifficultyPreset"] = json!("");
+            if let Err(error) = write_json(&server.settings(HOST), &host) {
+                if let Some(previous) = &previous {
+                    write_atomic(&path, previous)?;
+                } else {
+                    fs::remove_file(&path)?;
+                }
+                return Err(error);
+            }
+        }
+        Ok(())
+    }
+
     pub fn details(&self, id: u64) -> Result<Value> {
         let server = self.server(id)?;
         let mut presets: Vec<String> = fs::read_dir(
@@ -250,6 +347,17 @@ impl Manager {
         .collect();
         presets.sort();
         let mut host = server.config(HOST)?;
+        let difficulty = host["GameDifficultyPreset"]
+            .as_str()
+            .unwrap_or("")
+            .to_owned();
+        let (game, world_error) = match self
+            .world_overlay(&server, &host)
+            .and_then(|overlay| self.effective_world(&server, &host, overlay))
+        {
+            Ok(game) => (game, None),
+            Err(error) => (json!({}), Some(error.to_string())),
+        };
         if let Some(values) = host.as_object_mut() {
             values.retain(|key, _| {
                 [
@@ -266,7 +374,7 @@ impl Manager {
             });
         }
         Ok(json!({
-            "host":host, "game":server.config(GAME)?,
+            "host":host, "game":game, "worldError":world_error, "difficulty":difficulty, "worldInstalled":server.defaults(GAME).is_file(),
             "admins":fs::read_to_string(server.settings("adminlist.txt")).unwrap_or_default(),
             "bans":fs::read_to_string(server.settings("banlist.txt")).unwrap_or_default(),
             "presets":presets
@@ -361,12 +469,7 @@ impl Manager {
                 }
                 write_json(&server.settings(HOST), &host)?;
             }
-            "game" => {
-                if !request["value"].is_object() {
-                    return Err(invalid("Ingresá un objeto JSON válido."));
-                }
-                write_json(&server.settings(GAME), &request["value"])?;
-            }
+            "game" => self.save_world(&server, request)?,
             "lists" => {
                 let admins = ids(field(request, "admins")?)?;
                 let bans = ids(field(request, "bans")?)?;
