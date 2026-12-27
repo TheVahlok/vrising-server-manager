@@ -1,0 +1,8 @@
+/target/
+/dist/
+/artifacts/
+/save-data/
+/logs/
+/.env
+/.env.*
+/*.pid
