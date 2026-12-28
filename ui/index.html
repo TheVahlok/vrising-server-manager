@@ -6,6 +6,8 @@
 <title>V Rising · Gestor de servidores</title>
 <link rel="stylesheet" href="/style.css">
 <script src="/world.js" defer></script>
+<script src="/teleport.js" defer></script>
+<script src="/items.js" defer></script>
 <script src="/players.js" defer></script>
 <script src="/app.js" defer></script>
 </head>
@@ -22,10 +24,11 @@
 <section id="welcome" class="panel"><h1>Servidores de V Rising</h1><p>Creá una instancia con SteamCMD o registrá una instalación existente.</p><button id="welcome-new" class="primary">Crear servidor</button></section>
 <section id="detail" hidden>
 <div class="summary panel">
-<div class="summary-title"><div><h1 id="name"></h1><p id="address"></p></div><span id="status" class="status"></span></div>
+<div class="summary-title"><div><h1 id="name"></h1><p id="address"></p></div><span id="status" class="status" role="status"></span></div>
 <div class="actions">
 <button id="install" data-op="install">Instalar con SteamCMD</button><button id="start" data-op="start" class="primary">Iniciar</button>
 <button id="stop" data-op="stop">Detener</button><button id="restart" data-op="restart">Reiniciar</button><button id="backup" data-op="backup">Crear respaldo</button>
+<button id="open-backups" type="button">Abrir carpeta de respaldos</button>
 </div><p id="job" role="status" hidden></p>
 </div>
 <nav class="tabs" id="tabs" aria-label="Secciones del servidor">
@@ -35,7 +38,15 @@
 <h2>Configuración del servidor</h2>
 <div class="fields">
 <label>Nombre<input name="Name" required maxlength="100"></label>
-<label>Contraseña de acceso<input name="Password" type="password" autocomplete="new-password"></label>
+<div class="password-field">
+<label for="host-password">Contraseña de acceso</label>
+<div class="inline-controls">
+<input id="host-password" name="Password" type="password" autocomplete="new-password" spellcheck="false">
+<button id="password-toggle" type="button" aria-controls="host-password" disabled>Mostrar</button>
+<button id="password-copy" type="button" aria-label="Copiar contraseña" disabled>Copiar</button>
+</div>
+<p class="copy-status" id="password-status" role="status" hidden></p>
+</div>
 <label>Puerto de juego<input name="Port" type="number" min="1" max="65535" required></label>
 <label>Puerto de consulta<input name="QueryPort" type="number" min="1" max="65535" required></label>
 <label>Máximo de jugadores<input name="MaxConnectedUsers" type="number" min="1" max="128" required></label>
@@ -67,7 +78,10 @@
 <div id="world-groups"></div>
 </form>
 <section id="players" class="panel tab" hidden>
-<div class="summary-title"><h2>Jugadores</h2><button id="players-refresh" type="button">Actualizar</button></div>
+<div class="summary-title"><h2>Jugadores</h2><div class="actions">
+<button id="teleport-self" type="button" aria-haspopup="dialog">Ir a un punto del mapa</button>
+<button id="players-refresh" type="button">Actualizar</button>
+</div></div>
 <div class="world-filters player-filters">
 <label>Buscar jugadores<input id="players-search" type="search" placeholder="Nombre o SteamID64" autocomplete="off"></label>
 <label>Filtrar por<select id="players-filter"><option value="">Todos</option><option value="online">Conectados</option><option value="offline">Desconectados</option><option value="admin">Administradores</option><option value="banned">Baneados</option></select></label>
@@ -121,6 +135,56 @@
 <p id="player-dialog-target"></p>
 <p id="player-dialog-description"></p>
 <div class="actions"><button type="button" id="player-cancel" autofocus>Cancelar</button><button class="primary" type="submit" id="player-confirm"></button></div>
+</form>
+</dialog>
+<dialog id="teleport-dialog" aria-labelledby="teleport-title">
+<form id="teleport-form">
+<h2 id="teleport-title">Teletransportes</h2>
+<p id="teleport-setup-text" role="status" hidden></p>
+<fieldset id="teleport-fields">
+<div id="teleport-modes" role="group" aria-label="Tipo de teletransporte"></div>
+<label id="teleport-self-field" hidden>Tu personaje<select id="teleport-character"></select></label>
+<label id="teleport-destination-field" hidden>Jugador de destino<select id="teleport-destination"></select></label>
+<section id="teleport-map-field" aria-label="Destino en Vardoran" hidden>
+<div class="teleport-map-head"><strong>Vardoran</strong><span>Norte ↑</span></div>
+<canvas id="teleport-map" width="720" height="535" tabindex="0" aria-label="Mapa esquemático de Vardoran. Usá las flechas para elegir un punto." aria-describedby="teleport-point"></canvas>
+<div class="teleport-map-controls">
+<label>Referencia del mapa<select id="teleport-map-location"></select></label>
+<p id="teleport-point" role="status">Elegí un punto en el mapa.</p>
+</div>
+</section>
+</fieldset>
+<p class="copy-status" id="teleport-status" role="status" hidden></p>
+<div class="actions">
+<button id="teleport-close" type="button">Cerrar</button>
+<button id="teleport-restart-confirm" class="primary" type="button" hidden>Reiniciar servidor</button>
+<button id="teleport-send" class="primary" type="submit" disabled>Teletransportar</button>
+</div>
+</form>
+</dialog>
+<dialog id="item-dialog" aria-labelledby="item-title">
+<form id="item-form">
+<h2 id="item-title">Dar objetos</h2>
+<p id="item-recipient"></p>
+<div id="item-setup" hidden>
+<p id="item-setup-text" role="status"></p>
+</div>
+<fieldset id="item-fields">
+<label>Buscar objetos<input id="item-search" type="search" placeholder="Ej. esencia de sangre" autocomplete="off" maxlength="100" autofocus></label>
+<p id="item-count" role="status"></p>
+<ul id="item-list" aria-label="Objetos disponibles"></ul>
+<button id="item-more" type="button" hidden>Ver más objetos</button>
+<div id="item-selection">
+<p id="item-selected"></p>
+<label>Cantidad<input id="item-amount" type="number" value="1" min="1" max="1000" step="1" required></label>
+</div>
+</fieldset>
+<p class="copy-status" id="item-status" role="status" hidden></p>
+<div class="actions">
+<button id="item-close" type="button">Cerrar</button>
+<button id="item-restart-confirm" class="primary" type="button" hidden>Reiniciar servidor</button>
+<button id="item-give" class="primary" type="submit" disabled>Dar objeto</button>
+</div>
 </form>
 </dialog>
 </body></html>

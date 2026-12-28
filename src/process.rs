@@ -7,7 +7,7 @@ use std::{
     time::Duration,
 };
 use windows_sys::Win32::{
-    Foundation::{CloseHandle, INVALID_HANDLE_VALUE, STILL_ACTIVE},
+    Foundation::{CloseHandle, FILETIME, INVALID_HANDLE_VALUE, STILL_ACTIVE},
     System::{
         Console::{
             AttachConsole, CTRL_C_EVENT, FreeConsole, GenerateConsoleCtrlEvent,
@@ -18,30 +18,38 @@ use windows_sys::Win32::{
             TH32CS_SNAPPROCESS,
         },
         Threading::{
-            CREATE_NEW_CONSOLE, CREATE_NO_WINDOW, CreateProcessW, GetExitCodeProcess, OpenProcess,
-            PROCESS_INFORMATION, PROCESS_QUERY_LIMITED_INFORMATION, QueryFullProcessImageNameW,
-            STARTF_USESHOWWINDOW, STARTUPINFOW,
+            CREATE_NEW_CONSOLE, CREATE_NO_WINDOW, CreateProcessW, GetExitCodeProcess,
+            GetProcessTimes, OpenProcess, PROCESS_INFORMATION, PROCESS_QUERY_LIMITED_INFORMATION,
+            QueryFullProcessImageNameW, STARTF_USESHOWWINDOW, STARTUPINFOW,
         },
     },
 };
 
 pub fn server_process(pid: u32, executable: &Path) -> bool {
+    server_started_at(pid, executable).is_some()
+}
+
+pub fn server_started_at(pid: u32, executable: &Path) -> Option<u64> {
     let handle = unsafe { OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, 0, pid) };
     if handle.is_null() {
-        return false;
+        return None;
     }
     let mut exit_code = 0;
     let mut image = vec![0u16; 32768];
     let mut len = image.len() as u32;
+    let mut created = FILETIME::default();
+    let (mut exited, mut kernel, mut user) = (created, created, created);
     let ok = unsafe {
         let result = GetExitCodeProcess(handle, &mut exit_code) != 0
             && exit_code == STILL_ACTIVE as u32
-            && QueryFullProcessImageNameW(handle, 0, image.as_mut_ptr(), &mut len) != 0;
+            && QueryFullProcessImageNameW(handle, 0, image.as_mut_ptr(), &mut len) != 0
+            && GetProcessTimes(handle, &mut created, &mut exited, &mut kernel, &mut user) != 0;
         CloseHandle(handle);
         result
     };
-    ok && comparable(Path::new(&String::from_utf16_lossy(&image[..len as usize])))
-        == comparable(executable)
+    (ok && comparable(Path::new(&String::from_utf16_lossy(&image[..len as usize])))
+        == comparable(executable))
+    .then_some((u64::from(created.dwHighDateTime) << 32) | u64::from(created.dwLowDateTime))
 }
 
 fn comparable(path: &Path) -> String {
@@ -81,8 +89,8 @@ pub fn external_server(executable: &Path) -> io::Result<bool> {
     Ok(found)
 }
 
-pub fn start(executable: &Path, data: &Path, log: &Path) -> io::Result<u32> {
-    let arguments = [
+pub fn start(executable: &Path, data: &Path, log: &Path, items: Option<&Path>) -> io::Result<u32> {
+    let mut arguments = vec![
         executable.as_os_str(),
         "-batchmode".as_ref(),
         "-nographics".as_ref(),
@@ -91,6 +99,9 @@ pub fn start(executable: &Path, data: &Path, log: &Path) -> io::Result<u32> {
         "-logFile".as_ref(),
         log.as_os_str(),
     ];
+    if let Some(items) = items {
+        arguments.extend(["-vrmanagerItems".as_ref(), items.as_os_str()]);
+    }
     let mut command = Vec::new();
     for argument in arguments {
         if !command.is_empty() {

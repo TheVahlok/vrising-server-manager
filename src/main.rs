@@ -1,6 +1,7 @@
 #![windows_subsystem = "windows"]
 
 mod api;
+mod items;
 mod manager;
 mod players;
 mod process;
@@ -391,10 +392,20 @@ fn asset(request: &Request<Vec<u8>>) -> Response<std::borrow::Cow<'static, [u8]>
             "text/javascript; charset=utf-8",
             include_bytes!("../ui/world.js"),
         ),
+        "/items.js" => (
+            StatusCode::OK,
+            "text/javascript; charset=utf-8",
+            include_bytes!("../ui/items.js"),
+        ),
         "/players.js" => (
             StatusCode::OK,
             "text/javascript; charset=utf-8",
             include_bytes!("../ui/players.js"),
+        ),
+        "/teleport.js" => (
+            StatusCode::OK,
+            "text/javascript; charset=utf-8",
+            include_bytes!("../ui/teleport.js"),
         ),
         "/world-settings.json" => (
             StatusCode::OK,

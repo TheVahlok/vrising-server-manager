@@ -44,14 +44,41 @@ function notice(message, error = false) {
     node.classList.toggle('error', error);
 }
 
-function stateLabel(server) {
-    return server.job || (server.running ? 'Proceso activo' : server.installed ? 'Detenido' : 'Pendiente de instalación');
+function copyStatus(id, message, error = false) {
+    const status = byId(id);
+    status.textContent = message;
+    status.hidden = !message;
+    status.classList.toggle('error', error);
+}
+
+function updatePasswordControls(hide = false) {
+    const field = byId('host-password');
+    if (hide || !field.value) field.type = 'password';
+    const toggle = byId('password-toggle');
+    toggle.disabled = byId('password-copy').disabled = !field.value;
+    toggle.textContent = field.type === 'password' ? 'Mostrar' : 'Ocultar';
+    copyStatus('password-status', '');
+}
+
+const serverStates = {
+    ready: ['Activo · Listo para jugar', 'running'],
+    loading: ['Cargando mundo…', 'waiting'],
+    unconfirmed: ['Activo · Carga sin confirmar', 'waiting'],
+    external: ['Activo fuera del gestor', 'waiting'],
+    unknown: ['Estado sin confirmar', 'waiting'],
+    interrupted: ['Se detuvo inesperadamente', 'interrupted'],
+    stopped: ['Detenido', ''],
+    uninstalled: ['Pendiente de instalación', ''],
+};
+
+function serverState(server) {
+    return server.job ? [server.job, 'waiting'] : serverStates[server.state] || serverStates.unknown;
 }
 
 function renderOverview() {
     byId('count').textContent = servers.length;
     const list = byId('servers');
-    const signature = JSON.stringify([selected, servers.map(server => [server.id, server.name, stateLabel(server)])]);
+    const signature = JSON.stringify([selected, servers.map(server => [server.id, server.name, serverState(server)])]);
     if (signature !== renderedServers) {
         renderedServers = signature;
         list.replaceChildren(...servers.map(server => {
@@ -59,8 +86,9 @@ function renderOverview() {
             button.type = 'button';
             button.setAttribute('aria-current', String(server.id === selected));
             const status = document.createElement('small');
-            status.textContent = stateLabel(server);
-            status.classList.toggle("running", server.running);
+            const [label, tone] = serverState(server);
+            status.textContent = label;
+            status.dataset.tone = tone;
             button.append(document.createTextNode(server.name), status);
             button.addEventListener('click', () => select(server.id));
             return button;
@@ -72,18 +100,23 @@ function renderOverview() {
     if (!server) return;
     byId('name').textContent = server.name;
     byId('address').textContent = 'Juego UDP ' + (server.port ?? '—') + ' · Consulta UDP ' + (server.query ?? '—');
-    byId('status').textContent = stateLabel(server);
-    byId('status').classList.toggle('running', server.running);
+    const [label, tone] = serverState(server);
+    const status = byId('status');
+    if (status.textContent !== label) status.textContent = label;
+    status.dataset.tone = tone;
     byId('root').textContent = server.root;
     byId('data').textContent = server.data;
     byId('install').hidden = !server.managed;
     byId('install').textContent = server.installed ? 'Actualizar con SteamCMD' : 'Instalar con SteamCMD';
-    byId('install').disabled = !!server.job || server.running;
-    byId('start').disabled = !!server.job || server.running || !server.installed;
+    const unavailable = !!server.job || server.running || ['external', 'unknown'].includes(server.state);
+    byId('install').disabled = unavailable;
+    byId('start').disabled = unavailable || !server.installed;
     byId('stop').disabled = byId('restart').disabled = !!server.job || !server.running;
-    byId('backup').disabled = !!server.job || server.running;
-    byId('job').textContent = server.job || server.message || '';
+    byId('backup').disabled = unavailable;
+    byId('job').textContent = server.message || '';
     byId('job').hidden = !byId('job').textContent;
+    renderItemAvailability();
+    renderTeleport();
 }
 
 async function refresh() {
@@ -110,6 +143,7 @@ async function select(id) {
         for (const key of ['Name', 'Password', 'Port', 'QueryPort', 'MaxConnectedUsers']) {
             form.elements.namedItem(key).value = host[key] ?? '';
         }
+        updatePasswordControls(true);
         for (const key of ['ListOnSteam', 'ListOnEOS']) {
             form.elements.namedItem(key).checked = !!host[key];
         }
@@ -127,6 +161,7 @@ async function select(id) {
 }
 
 function showTab(tab) {
+    if (tab !== 'general') updatePasswordControls(true);
     currentTab = tab;
     for (const button of byId('tabs').querySelectorAll('button')) button.setAttribute('aria-current', String(button.dataset.tab === tab));
     for (const section of document.querySelectorAll('.tab')) section.hidden = section.id !== tab;
@@ -206,6 +241,18 @@ for (const button of document.querySelectorAll('[data-folder]')) {
 }
 byId('refresh-log').onclick = byId('log-type').onchange = loadLog;
 for (const button of byId('tabs').querySelectorAll('button')) button.onclick = () => showTab(button.dataset.tab);
+byId('open-backups').onclick = async () => {
+    const button = byId('open-backups');
+    const instance = generation;
+    button.disabled = true;
+    try {
+        await api('servers/' + selected + '/open-backups', {});
+    } catch (error) {
+        if (instance === generation) notice(error.message, true);
+    } finally {
+        button.disabled = false;
+    }
+};
 for (const button of document.querySelectorAll('[data-op]')) {
     button.onclick = async () => {
         button.disabled = true;
@@ -228,7 +275,24 @@ byId('general').onsubmit = event => {
     for (const key of ['ListOnSteam', 'ListOnEOS']) value[key] = form.elements.namedItem(key).checked;
     save({kind: 'host', value});
 };
+byId('host-password').oninput = () => updatePasswordControls();
+byId('password-toggle').onclick = () => {
+    const field = byId('host-password');
+    field.type = field.type === 'password' ? 'text' : 'password';
+    updatePasswordControls();
+};
+byId('password-copy').onclick = async () => {
+    const field = byId('host-password');
+    const instance = generation;
+    try {
+        await navigator.clipboard.writeText(field.value);
+        if (instance === generation && currentTab === 'general') copyStatus('password-status', 'Contraseña copiada.');
+    } catch {
+        if (instance === generation && currentTab === 'general') copyStatus('password-status', 'No se pudo copiar la contraseña.', true);
+    }
+};
 initPlayers();
+initTeleport();
 refresh().then(async () => {
     if (servers.length) await select(servers[0].id);
     const result = await api('updates/started');
