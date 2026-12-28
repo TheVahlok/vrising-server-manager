@@ -1,4 +1,4 @@
-use crate::{players, process, rcon, world_settings};
+use crate::{items, players, process, rcon, world_settings};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use std::{
@@ -61,6 +61,74 @@ pub struct Manager {
     servers: Vec<Server>,
     pub jobs: HashMap<u64, String>,
     pub messages: HashMap<u64, String>,
+    startup_logs: HashMap<u64, StartupLog>,
+}
+
+struct StartupLog {
+    session: (u32, u64),
+    offset: u64,
+    ready: bool,
+}
+
+impl StartupLog {
+    fn check(&mut self, path: &Path) -> io::Result<bool> {
+        if self.ready {
+            return Ok(true);
+        }
+        let mut file = fs::File::open(path)?;
+        let metadata = file.metadata()?;
+        if metadata.last_write_time().max(metadata.creation_time()) < self.session.1 {
+            return Ok(false);
+        }
+        if metadata.len() < self.offset {
+            self.offset = 0;
+        }
+        file.seek(SeekFrom::Start(self.offset))?;
+        const CHUNK: u64 = 2 * 1024 * 1024;
+        let mut bytes = Vec::new();
+        file.take(CHUNK).read_to_end(&mut bytes)?;
+        let complete = bytes
+            .iter()
+            .rposition(|byte| *byte == b'\n')
+            .map_or(0, |index| index + 1);
+        self.ready = bytes[..complete].split(|byte| *byte == b'\n').any(|line| {
+            let marker = b"[Server] Startup Completed";
+            let line = line.trim_ascii_start();
+            line.strip_prefix(marker).is_some_and(|rest| {
+                rest.is_empty() || rest.first().is_some_and(u8::is_ascii_whitespace)
+            })
+        });
+        // Re-read an unfinished line next time, unless it is larger than the whole chunk.
+        self.offset += if complete == 0 && bytes.len() as u64 == CHUNK {
+            CHUNK
+        } else {
+            complete as u64
+        };
+        Ok(self.ready)
+    }
+}
+
+fn startup_status(log: &mut StartupLog, path: &Path) -> &'static str {
+    if log.check(path).unwrap_or(false) {
+        return "ready";
+    }
+    if startup_timed_out(log.session.1) {
+        "unconfirmed"
+    } else {
+        "loading"
+    }
+}
+
+fn startup_timed_out(started_at: u64) -> bool {
+    // Win32 timestamps count 100 ns intervals from 1601, whereas SystemTime uses Unix time.
+    const UNIX_EPOCH_FILETIME: u128 = 116_444_736_000_000_000;
+    let now = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .unwrap_or_default()
+        .as_nanos()
+        / 100
+        + UNIX_EPOCH_FILETIME;
+    now.saturating_sub(u128::from(started_at)) > 180 * 10_000_000
 }
 
 impl Manager {
@@ -77,18 +145,23 @@ impl Manager {
             servers,
             jobs: HashMap::new(),
             messages: HashMap::new(),
+            startup_logs: HashMap::new(),
         })
     }
 
     fn pid_path(&self, id: u64) -> PathBuf {
         self.home.join(format!("{id}.pid"))
     }
-    fn pid(&self, server: &Server) -> Option<u32> {
-        let pid = fs::read_to_string(self.pid_path(server.id))
+    fn recorded_pid(&self, server: &Server) -> Option<u32> {
+        fs::read_to_string(self.pid_path(server.id))
             .ok()?
             .trim()
             .parse()
-            .ok()?;
+            .ok()
+    }
+
+    fn pid(&self, server: &Server) -> Option<u32> {
+        let pid = self.recorded_pid(server)?;
         process::server_process(pid, &server.executable()).then_some(pid)
     }
 
@@ -220,17 +293,67 @@ impl Manager {
             .ok_or_else(|| invalid("No existe ese servidor."))
     }
 
-    pub fn list(&self) -> Value {
-        Value::Array(self.servers.iter().map(|server| {
+    pub fn open_backups(&self, id: u64) -> Result<Value> {
+        self.server(id)?;
+        let folder = std::path::absolute(backup_folder(&self.home, id))?;
+        let windows = std::env::var_os("SystemRoot")
+            .ok_or_else(|| invalid("No se encontró la carpeta de Windows."))?;
+        fs::create_dir_all(&folder)?;
+        Command::new(Path::new(&windows).join("explorer.exe"))
+            .arg(&folder)
+            .spawn()
+            .map_err(|error| {
+                invalid(format!("No se pudo abrir la carpeta de respaldos. {error}"))
+            })?;
+        Ok(Value::Null)
+    }
+
+    pub fn list(&mut self) -> Value {
+        let mut result = Vec::with_capacity(self.servers.len());
+        for server in &self.servers {
             let host = server.config(HOST).unwrap_or_default();
-            json!({
+            let executable = server.executable();
+            let installed = executable.is_file();
+            let recorded = self.recorded_pid(server);
+            let session = recorded.and_then(|pid| {
+                process::server_started_at(pid, &executable).map(|started| (pid, started))
+            });
+            let state = if let Some(session) = session {
+                let log = self.startup_logs.entry(server.id).or_insert(StartupLog {
+                    session,
+                    offset: 0,
+                    ready: false,
+                });
+                if log.session != session {
+                    *log = StartupLog {
+                        session,
+                        offset: 0,
+                        ready: false,
+                    };
+                }
+                startup_status(log, &server.log())
+            } else {
+                self.startup_logs.remove(&server.id);
+                if !installed {
+                    "uninstalled"
+                } else {
+                    match process::external_server(&executable) {
+                        Ok(true) => "external",
+                        Err(_) => "unknown",
+                        Ok(false) if recorded.is_some() => "interrupted",
+                        Ok(false) => "stopped",
+                    }
+                }
+            };
+            result.push(json!({
                 "id":server.id, "name":host["Name"].as_str().unwrap_or(&server.label),
                 "root":display_path(&server.root), "data":display_path(&server.data),
-                "port":host["Port"], "query":host["QueryPort"], "running":self.pid(server).is_some(),
-                "installed":server.executable().is_file(), "managed":server.managed,
+                "port":host["Port"], "query":host["QueryPort"], "running":session.is_some(), "state":state,
+                "installed":installed, "managed":server.managed,
                 "job":self.jobs.get(&server.id), "message":self.messages.get(&server.id)
-            })
-        }).collect())
+            }));
+        }
+        Value::Array(result)
     }
 
     fn world_overlay(&self, server: &Server, host: &Value) -> Result<Value> {
@@ -398,7 +521,8 @@ impl Manager {
 
     pub fn players(&self, id: u64) -> Result<Value> {
         let server = self.server(id)?;
-        let running = self.pid(&server).is_some();
+        let pid = self.pid(&server);
+        let running = pid.is_some();
         let busy = self.jobs.contains_key(&id);
         let (mut players, coverage) = match players::from_log(&server.log()) {
             Ok((players, truncated)) => (players, if truncated { "recent" } else { "full" }),
@@ -448,7 +572,80 @@ impl Manager {
                 json!({"id":id, "player":player})
             })
             .collect::<Vec<_>>();
-        Ok(json!({"players":players, "state":state, "coverage":coverage}))
+        let delivery = if busy || state == "unknown" || !server.executable().is_file() {
+            "unavailable"
+        } else if !items::installed(&server.root) {
+            "setup"
+        } else if !items::current(&server.root) {
+            "upgrade"
+        } else if let Some(pid) = pid {
+            if items::running_session(&self.home, id, pid).is_some() {
+                "ready"
+            } else if process::server_started_at(pid, &server.executable())
+                .is_some_and(startup_timed_out)
+            {
+                "failed"
+            } else {
+                "waiting"
+            }
+        } else {
+            "stopped"
+        };
+        Ok(json!({"players":players, "state":state, "coverage":coverage, "delivery":delivery}))
+    }
+
+    pub fn prepare_gift(&self, id: u64, request: &Value) -> Result<items::Gift> {
+        let path = self.plugin_session(id)?;
+        let steam_id = field(request, "steamId")?;
+        if !players::valid_id(steam_id) {
+            return Err(invalid("SteamID64 inválido."));
+        }
+        let item = request["item"]
+            .as_i64()
+            .and_then(|id| i32::try_from(id).ok())
+            .ok_or_else(|| invalid("Seleccioná un objeto del catálogo."))?;
+        let amount = request["amount"]
+            .as_u64()
+            .ok_or_else(|| invalid("Ingresá una cantidad válida."))?;
+        items::Gift::new(path, steam_id, item, amount)
+    }
+
+    pub fn prepare_teleport(&self, id: u64, request: &Value) -> Result<items::Teleport> {
+        let path = self.plugin_session(id)?;
+        let steam_id = field(request, "steamId")?;
+        if !players::valid_id(steam_id) {
+            return Err(invalid("Elegí un jugador válido."));
+        }
+        let destination = if let Some(target) = request["targetSteamId"].as_str() {
+            if !players::valid_id(target) || target == steam_id {
+                return Err(invalid("Elegí otro jugador como destino."));
+            }
+            items::Destination::Player(target.into())
+        } else {
+            let x = request["x"]
+                .as_f64()
+                .filter(|x| (-2700.0..=-250.0).contains(x));
+            let z = request["z"]
+                .as_f64()
+                .filter(|z| (-2050.0..=350.0).contains(z));
+            let (x, z) = x
+                .zip(z)
+                .ok_or_else(|| invalid("Elegí un punto en el mapa."))?;
+            items::Destination::Map { x, z }
+        };
+        Ok(items::Teleport {
+            path,
+            steam_id: steam_id.into(),
+            destination,
+        })
+    }
+
+    fn plugin_session(&self, id: u64) -> Result<PathBuf> {
+        let server = self.server(id)?;
+        self.idle(&server)?;
+        self.pid(&server)
+            .and_then(|pid| items::running_session(&self.home, id, pid))
+            .ok_or_else(|| invalid("El complemento todavía no está activo en este servidor."))
     }
 
     pub fn player_action(&self, id: u64, request: &Value) -> Result<Value> {
@@ -601,10 +798,16 @@ impl Manager {
         Ok(json!({"log":text}))
     }
 
-    pub fn action(&self, id: u64, operation: &str) -> Result<Job> {
+    pub fn action(&self, id: u64, operation: &str, restart_confirmed: bool) -> Result<Job> {
         let server = self.server(id)?;
         self.idle(&server)?;
+        let managed_pid = self.pid(&server);
         match operation {
+            "enable-items" if managed_pid.is_none() => self.stopped(&server)?,
+            "enable-items" if !restart_confirmed => {
+                return Err(invalid("Confirmá el reinicio antes de continuar."));
+            }
+            "enable-items" => {}
             "start" | "install" | "backup" => self.stopped(&server)?,
             "stop" | "restart" => {}
             _ => return Err(invalid("Operación desconocida.")),
@@ -629,10 +832,14 @@ impl Manager {
                 self.pid(&server)
                     .ok_or_else(|| invalid("Esta instancia no está iniciada desde el panel."))?,
             )
+        } else if operation == "enable-items" {
+            managed_pid
         } else {
             None
         };
-        if matches!(operation, "start" | "restart") {
+        if matches!(operation, "start" | "restart")
+            || (operation == "enable-items" && pid.is_some())
+        {
             let host = server.config(HOST)?;
             let port = number(host.get("Port"), 1, 65535, "Puerto de juego")?;
             let query = number(host.get("QueryPort"), 1, 65535, "Puerto de consulta")?;
@@ -665,6 +872,7 @@ impl Job {
             "start" => "Iniciando",
             "stop" => "Deteniendo",
             "restart" => "Reiniciando",
+            "enable-items" => "Activando complemento de jugadores",
             _ => "Copiando los datos",
         }
     }
@@ -672,6 +880,21 @@ impl Job {
     pub fn run(&self) -> Result<String> {
         let server = &self.server;
         let path = self.home.join(format!("{}.pid", server.id));
+        let enable_items = self.operation == "enable-items";
+        let replace_items = enable_items && self.pid.is_some() && items::installed(&server.root);
+        if enable_items {
+            if !server.executable().is_file() {
+                return Err(invalid("Instalá el servidor primero."));
+            }
+            if replace_items {
+                items::check_upgrade(&server.root)?;
+            } else {
+                items::install(&server.root)?;
+            }
+            if self.pid.is_none() {
+                return Ok("Complemento instalado. Se activará al iniciar el servidor.".into());
+            }
+        }
         if let Some(pid) = self.pid {
             let host = server.config(HOST)?;
             let config = &host["Rcon"];
@@ -703,7 +926,7 @@ impl Job {
         }
         match self.operation.as_str() {
             "stop" => Ok("Servidor detenido.".into()),
-            "start" | "restart" => {
+            "start" | "restart" | "enable-items" => {
                 if !server.executable().is_file() {
                     return Err(invalid("Instalá el servidor primero."));
                 }
@@ -714,31 +937,46 @@ impl Job {
                     UdpSocket::bind(("0.0.0.0", port))
                         .map_err(|_| invalid(format!("El puerto UDP {port} está ocupado.")))?;
                 }
-                let pid = process::start(&server.executable(), &server.data, &server.log())?;
+                let update_warning = if items::installed(&server.root)
+                    && !items::current(&server.root)
+                {
+                    items::install(&server.root)
+                        .err()
+                        .map(|error| {
+                            format!("No se pudo actualizar el complemento de jugadores: {error}")
+                        })
+                        .unwrap_or_default()
+                } else {
+                    String::new()
+                };
+                let items = items::installed(&server.root)
+                    .then(|| items::begin_session(&self.home, server.id))
+                    .transpose()?;
+                let pid = process::start(
+                    &server.executable(),
+                    &server.data,
+                    &server.log(),
+                    items.as_deref(),
+                )?;
                 if let Err(error) = write_atomic(&path, pid.to_string().as_bytes()) {
                     let _ = process::stop(pid, &server.executable());
                     return Err(error);
                 }
-                Ok("Proceso iniciado. Consultá el registro para ver cuándo termina de cargar el mundo.".into())
+                Ok(update_warning)
             }
             "install" => {
                 self.install()?;
                 Ok("Instalación de SteamCMD completada.".into())
             }
             "backup" => {
-                let destination = self
-                    .home
-                    .join("backups")
-                    .join(server.id.to_string())
-                    .join(stamp());
-                fs::create_dir_all(destination.parent().unwrap())?;
-                if fs::canonicalize(destination.parent().unwrap())?
-                    .starts_with(fs::canonicalize(&server.data)?)
-                {
+                let folder = backup_folder(&self.home, server.id);
+                fs::create_dir_all(&folder)?;
+                if fs::canonicalize(&folder)?.starts_with(fs::canonicalize(&server.data)?) {
                     return Err(invalid(
                         "La carpeta de respaldo debe estar fuera de los datos del servidor.",
                     ));
                 }
+                let destination = folder.join(stamp());
                 let partial = destination.with_extension("partial");
                 copy_tree(&server.data, &partial)?;
                 fs::rename(partial, &destination)?;
@@ -792,6 +1030,10 @@ impl Job {
         }
         Ok(())
     }
+}
+
+fn backup_folder(home: &Path, id: u64) -> PathBuf {
+    home.join("backups").join(id.to_string())
 }
 
 fn copy_tree(source: &Path, destination: &Path) -> Result<()> {

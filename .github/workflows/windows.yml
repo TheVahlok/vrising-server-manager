@@ -18,6 +18,8 @@ jobs:
           persist-credentials: false
       - name: Prepare Rust
         run: rustup update stable && rustup default stable
+      - name: Verify .NET SDK
+        run: dotnet --version
       - name: Test
         run: cargo test --locked
       - name: Package Windows x64

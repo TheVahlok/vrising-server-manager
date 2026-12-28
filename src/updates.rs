@@ -185,7 +185,7 @@ fn system_command(name: &str) -> io::Result<Command> {
     Ok(command)
 }
 
-fn curl() -> io::Result<Command> {
+pub(crate) fn curl() -> io::Result<Command> {
     let mut command = system_command("curl.exe")?;
     command.args([
         "--disable",

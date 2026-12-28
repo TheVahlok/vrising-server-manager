@@ -10,6 +10,60 @@ let playerSnapshot = null;
 let playerRequest = null;
 let playerChange = null;
 let playerTarget = null;
+const preparingPlayerPlugin = new Set();
+
+function renderPlayerPlugin(target, prefix, retryRender) {
+    const status = playerSnapshot?.delivery;
+    const server = servers.find(entry => entry.id === target.server);
+    const running = playerSnapshot?.state === 'running' || !!server?.running;
+    const preparing = preparingPlayerPlugin.has(target.server) || server?.job === 'Activando complemento de jugadores';
+    const needsSetup = status === 'setup' || status === 'upgrade';
+    const canPrepare = needsSetup && !server?.job && !preparing && !target.preparationStarted;
+    const needsConfirmation = canPrepare && running;
+    const button = byId(prefix + '-restart-confirm');
+    button.hidden = !needsConfirmation;
+    button.onclick = () => prepare(true);
+    byId(prefix + '-close').textContent = needsConfirmation ? 'Ahora no' : 'Cerrar';
+
+    let explanation = {
+        waiting: 'Esperando al complemento del servidor…',
+        failed: 'El complemento no está respondiendo. Revisá el registro de BepInEx de esta instancia.',
+        stopped: 'Iniciá el servidor para usar el complemento.',
+        unavailable: 'Esta acción requiere una instancia iniciada desde el gestor.',
+    }[status] || '';
+    if (needsConfirmation) {
+        explanation = 'Hay que reiniciar ' + (server?.name || byId('name').textContent) +
+            ' para activar el complemento. Los jugadores conectados se van a desconectar.';
+    } else if (preparing || canPrepare) {
+        explanation = 'Preparando el complemento…';
+    } else if (needsSetup && server?.message?.startsWith('Error:')) {
+        explanation = server.message.slice('Error: '.length);
+    }
+    const setup = byId(prefix + '-setup-text');
+    if (setup.textContent !== explanation) setup.textContent = explanation;
+    setup.hidden = !explanation;
+    if (canPrepare && !running) prepare(false);
+    return {ready: status === 'ready' && !server?.job, needsConfirmation};
+
+    async function prepare(restartConfirmed) {
+        if (target.preparationStarted || preparingPlayerPlugin.has(target.server)) return;
+        target.preparationStarted = true;
+        preparingPlayerPlugin.add(target.server);
+        retryRender();
+        try {
+            await api('servers/' + target.server + '/action', {operation: 'enable-items', restartConfirmed});
+            await refresh();
+            await loadPlayers();
+        } catch (error) {
+            if (target.generation === generation && byId(prefix + '-dialog').open) {
+                copyStatus(prefix + '-status', error.message, true);
+            }
+        } finally {
+            preparingPlayerPlugin.delete(target.server);
+            retryRender();
+        }
+    }
+}
 
 function playerStatus(message, error = false) {
     const status = byId('players-status');
@@ -21,6 +75,8 @@ function playerStatus(message, error = false) {
 function resetPlayers() {
     playerSnapshot = playerRequest = playerChange = playerTarget = null;
     byId('player-dialog').close();
+    resetTeleport();
+    resetItems();
     byId('players-search').value = byId('players-filter').value = '';
     byId('player-manual').reset();
     byId('players-list').replaceChildren();
@@ -102,6 +158,8 @@ function renderPlayers() {
             button.dataset.id === focus.id && button.dataset.operation === focus.operation);
         (replacement || byId('players-search')).focus();
     }
+    if (byId('teleport-dialog').open) renderTeleport();
+    renderItemAvailability();
 }
 
 function renderPlayer({id, player}) {
@@ -116,6 +174,25 @@ function renderPlayer({id, player}) {
     if (player.admin) badges.append(playerElement('span', player.defaultAdmin ? 'Admin de instalación' : 'Admin', 'status'));
     if (player.banned) badges.append(playerElement('span', player.defaultBan ? 'Baneo de instalación' : 'En lista de baneos', 'status player-banned'));
     const actions = playerElement('div', '', 'actions');
+    const give = playerElement('button', 'Dar objetos');
+    give.type = 'button';
+    give.dataset.id = id;
+    give.dataset.operation = 'give-item';
+    give.setAttribute('aria-haspopup', 'dialog');
+    give.setAttribute('aria-label', 'Dar objetos a ' + (player.name || id));
+    give.onclick = () => openItems(id, player.name);
+    actions.append(give);
+    const teleportable = canTeleport(player);
+    const teleport = playerElement('button', 'Teletransportar');
+    teleport.type = 'button';
+    teleport.disabled = !teleportable;
+    teleport.dataset.id = id;
+    teleport.dataset.operation = 'teleport';
+    teleport.setAttribute('aria-haspopup', 'dialog');
+    teleport.setAttribute('aria-label', 'Teletransportes de ' + (player.name || id));
+    if (!teleportable) teleport.title = 'El jugador debe estar conectado.';
+    teleport.onclick = () => openTeleport(id);
+    actions.append(teleport);
     for (const operation of [
         player.defaultAdmin ? null : player.admin ? 'revoke' : 'grant',
         player.defaultBan ? null : player.banned ? 'unban' : 'ban',
@@ -144,6 +221,7 @@ function confirmPlayerAction(steamId, operation, name) {
 }
 
 function initPlayers() {
+    initItems();
     byId('players-search').oninput = byId('players-filter').onchange = renderPlayers;
     byId('players-refresh').onclick = loadPlayers;
     byId('player-cancel').onclick = () => byId('player-dialog').close();

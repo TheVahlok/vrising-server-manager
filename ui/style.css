@@ -111,7 +111,10 @@ aside {
 #servers button[aria-current="true"] { background: #491c2e; border-color: #73334a }
 #servers small { display: flex; align-items: center; gap: 7px; color: var(--muted); font-weight: 400 }
 #servers small::before { content: ""; width: 6px; height: 6px; border-radius: 50%; background: #a68d99 }
-#servers small.running::before { background: var(--green) }
+#servers small[data-tone="running"]::before { background: var(--green) }
+#servers small[data-tone="waiting"]::before { background: #edc384 }
+#servers small[data-tone="interrupted"]::before { background: var(--danger) }
+#servers small::before { flex: none }
 .sidebar-actions { display: grid; gap: 8px }
 main { width: 100%; max-width: 1250px; margin: 0 auto; padding: clamp(18px, 3vw, 36px) }
 h1, h2, p { margin: 0 }
@@ -139,6 +142,10 @@ h1 + p, h2 + p { margin-top: 7px }
     white-space: nowrap;
 }
 .status.running { background: #26372e; border-color: #416352; color: var(--green) }
+.status[data-tone="running"] { background: #26372e; border-color: #416352; color: var(--green) }
+.status[data-tone="waiting"] { background: #382b25; border-color: #785b41; color: #edc384 }
+.status[data-tone="interrupted"] { background: #491c2e; border-color: var(--accent-line); color: var(--danger) }
+#status { white-space: normal }
 .actions, .tabs, .checks { display: flex; flex-wrap: wrap; align-items: center; gap: 8px }
 .tabs { margin: 18px 0 14px; border-bottom: 1px solid var(--line); gap: 6px }
 .tabs button {
@@ -322,3 +329,61 @@ dialog .actions { justify-content: flex-end; margin-top: 18px }
 #player-manual h3 { margin: 0 }
 #player-manual p { margin: 5px 0 }
 #player-dialog-target { color: var(--text); overflow-wrap: anywhere }
+.password-field { display: grid; gap: 5px; align-content: start }
+.inline-controls { display: flex; align-items: center; gap: 7px }
+.inline-controls input { flex: 1 1 auto }
+.inline-controls button { flex: none; white-space: nowrap }
+.copy-status { margin: 4px 0 0; color: var(--green); font-size: 13px }
+.copy-status.error { color: var(--danger) }
+#teleport-setup-text { margin: 8px 0 12px }
+#teleport-title { overflow-wrap: anywhere }
+#teleport-dialog { width: min(680px, calc(100% - 28px)) }
+#teleport-fields { border: 0; padding: 0; margin: 10px 0 0; min-width: 0 }
+#teleport-modes {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 7px;
+    margin-bottom: 14px;
+}
+#teleport-modes button { text-align: left }
+#teleport-modes button[aria-pressed="true"] { background: #491c2e; border-color: var(--accent-line) }
+#teleport-dialog label { margin-bottom: 10px }
+.teleport-map-head { display: flex; align-items: center; justify-content: space-between; gap: 10px; margin: 8px 0 }
+.teleport-map-head span { color: var(--muted); font-size: 13px }
+#teleport-map {
+    display: block;
+    width: 100%;
+    min-height: 180px;
+    max-height: min(42vh, 455px);
+    border: 1px solid var(--accent-line);
+    border-radius: 8px;
+    cursor: crosshair;
+}
+.teleport-map-controls { display: flex; flex-wrap: wrap; align-items: end; gap: 8px 16px; margin-top: 8px }
+#teleport-dialog .teleport-map-controls label { flex: 1 1 220px; margin-bottom: 0 }
+#teleport-point { flex: 1 1 145px; margin: 0; font-size: 13px; color: var(--muted) }
+
+#item-recipient { color: var(--text); overflow-wrap: anywhere; margin: 6px 0 16px }
+#item-setup { margin-bottom: 16px }
+#item-setup p { margin-bottom: 8px }
+#item-fields { border: 0; padding: 0; margin: 0; min-width: 0 }
+#item-count { margin: 8px 0 4px; font-size: 13px }
+#item-list {
+    max-height: min(34vh, 310px);
+    overflow: auto;
+    padding: 3px;
+    margin: 0 0 8px;
+    list-style: none;
+    border: 1px solid var(--line);
+    border-radius: 8px;
+    background: var(--field);
+}
+#item-list:empty { display: none }
+#item-list label { display: flex; align-items: center; gap: 10px; padding: 8px; border-radius: 5px; cursor: pointer }
+#item-list label:hover, #item-list label:has(input:checked) { background: var(--raised) }
+#item-list input { width: auto; margin: 0; flex: none }
+#item-list small { display: block; color: var(--muted) }
+#item-selection { display: flex; align-items: end; justify-content: space-between; gap: 12px; margin-top: 10px }
+#item-selection label { width: 106px; flex: none }
+#item-selection p { margin: 0; color: var(--text) }
+#item-status { margin-top: 10px }
