@@ -2,8 +2,10 @@
 
 mod api;
 mod manager;
+mod players;
 mod process;
 mod rcon;
+mod update_install;
 mod updates;
 mod world_settings;
 
@@ -14,10 +16,7 @@ use serde_json::{Value, json};
 use std::{
     env, io,
     path::{Path, PathBuf},
-    sync::{
-        Arc, Mutex,
-        atomic::{AtomicBool, Ordering},
-    },
+    sync::{Arc, Mutex},
     thread,
 };
 use tao::{
@@ -78,7 +77,9 @@ impl Answer {
 enum UiEvent {
     Answer(Answer),
     PickFolder(u64),
-    SaveUpdate(u64),
+    InstallUpdate(u64),
+    VerifyUpdate,
+    UpdatePrepared(u64, Result<update_install::Prepared>),
 }
 
 struct InstanceLock(HANDLE);
@@ -112,19 +113,35 @@ fn main() -> std::process::ExitCode {
         .windows(2)
         .find(|pair| pair[0] == "--data")
         .map(|pair| PathBuf::from(&pair[1]));
+    if args.first().is_some_and(|arg| arg == "--apply-update") {
+        return match update_install::apply(&args[1..], override_home.as_deref()) {
+            Ok(()) => std::process::ExitCode::SUCCESS,
+            Err(error) => {
+                message(
+                    std::ptr::null_mut(),
+                    &format!("No se pudo instalar la actualización.\n\n{error}"),
+                    MB_ICONERROR,
+                );
+                std::process::ExitCode::FAILURE
+            }
+        };
+    }
     let isolated = override_home.is_some();
+    let startup = update_install::Startup::read(&args);
     let home = override_home.or_else(|| {
         env::var_os("LOCALAPPDATA").map(|path| PathBuf::from(path).join("VRisingServerManager"))
     });
     let result = home
         .ok_or_else(|| io::Error::other("No se encontró LocalAppData.").into())
-        .and_then(|home| run(home, isolated));
+        .and_then(|home| run(home, isolated, startup.clone()));
     if let Err(error) = result {
-        message(
-            std::ptr::null_mut(),
-            &format!("No se pudo abrir el gestor.\n\n{error}"),
-            MB_ICONERROR,
-        );
+        if !startup.awaiting_confirmation() {
+            message(
+                std::ptr::null_mut(),
+                &format!("No se pudo abrir el gestor.\n\n{error}"),
+                MB_ICONERROR,
+            );
+        }
         return std::process::ExitCode::FAILURE;
     }
     std::process::ExitCode::SUCCESS
@@ -161,7 +178,7 @@ fn lock_instance() -> Result<Option<InstanceLock>> {
     Ok(Some(lock))
 }
 
-fn run(home: PathBuf, isolated: bool) -> Result<()> {
+fn run(home: PathBuf, isolated: bool, startup: update_install::Startup) -> Result<()> {
     let lock = if isolated {
         None
     } else {
@@ -184,8 +201,8 @@ fn run(home: PathBuf, isolated: bool) -> Result<()> {
     let request_state = Arc::clone(&state);
     let available = Arc::new(Mutex::new(None::<updates::Update>));
     let update_state = Arc::clone(&available);
-    let downloading = Arc::new(AtomicBool::new(false));
-    let download_proxy = event_loop.create_proxy();
+    let mut installing = false;
+    let install_proxy = event_loop.create_proxy();
     let webview = WebViewBuilder::new_with_web_context(&mut context)
         .with_url("vrmanager://localhost/")
         .with_background_color((20, 15, 19, 255))
@@ -209,10 +226,11 @@ fn run(home: PathBuf, isolated: bool) -> Result<()> {
                 let _ = request_proxy.send_event(UiEvent::PickFolder(call.id));
                 return;
             }
-            if call.path == "updates/download" {
-                let _ = request_proxy.send_event(UiEvent::SaveUpdate(call.id));
+            if call.path == "updates/install" {
+                let _ = request_proxy.send_event(UiEvent::InstallUpdate(call.id));
                 return;
             }
+            let startup = startup.clone();
             let state = Arc::clone(&request_state);
             let update_state = Arc::clone(&update_state);
             let proxy = request_proxy.clone();
@@ -233,6 +251,11 @@ fn run(home: PathBuf, isolated: bool) -> Result<()> {
                         call.id,
                         Ok(json!(updates::CURRENT)),
                     )));
+                    return;
+                }
+                if call.path == "updates/started" {
+                    let result = startup.started().map(|status| json!(status));
+                    let _ = proxy.send_event(UiEvent::Answer(Answer::new(call.id, result)));
                     return;
                 }
                 let method = if call.data.is_some() { "POST" } else { "GET" };
@@ -259,9 +282,7 @@ fn run(home: PathBuf, isolated: bool) -> Result<()> {
                 event: WindowEvent::CloseRequested,
                 ..
             } => {
-                if downloading.load(Ordering::Acquire)
-                    || state.lock().is_ok_and(|manager| !manager.jobs.is_empty())
-                {
+                if installing || state.lock().is_ok_and(|manager| !manager.jobs.is_empty()) {
                     message(
                         window.hwnd() as _,
                         "Hay una operación en curso. Esperá a que termine para cerrar el panel.",
@@ -281,45 +302,70 @@ fn run(home: PathBuf, isolated: bool) -> Result<()> {
                     Answer::new(id, Ok(json!(path.map(|path| manager::display_path(&path))))),
                 );
             }
-            Event::UserEvent(UiEvent::SaveUpdate(id)) => {
-                let update = available.lock().ok().and_then(|update| update.clone());
-                match update {
-                    Some(update) if !downloading.load(Ordering::Acquire) => {
-                        let destination = rfd::FileDialog::new()
-                            .set_parent(&window)
-                            .set_title("Guardar actualización")
-                            .set_file_name(update.filename())
-                            .add_filter("Paquete ZIP", &["zip"])
-                            .save_file();
-                        if let Some(destination) = destination {
-                            let downloading = Arc::clone(&downloading);
-                            downloading.store(true, Ordering::Release);
-                            let proxy = download_proxy.clone();
-                            thread::spawn(move || {
-                                let result = update.download(&destination);
-                                downloading.store(false, Ordering::Release);
-                                let _ = proxy.send_event(UiEvent::Answer(Answer::new(id, result)));
-                            });
-                        } else {
-                            answer(&webview, Answer::new(id, Ok(Value::Null)));
-                        }
+            Event::UserEvent(UiEvent::InstallUpdate(id)) => {
+                let result = (|| -> Result<updates::Update> {
+                    if installing {
+                        return Err(io::Error::other("Ya hay una actualización en curso.").into());
                     }
-                    _ => answer(
-                        &webview,
-                        Answer::new(
-                            id,
-                            Err(io::Error::other(
-                                "Buscá una actualización disponible antes de descargar.",
-                            )
-                            .into()),
-                        ),
-                    ),
+                    ensure_update_idle(&state)?;
+                    available
+                        .lock()
+                        .map_err(|_| io::Error::other("Reiniciá el gestor."))?
+                        .clone()
+                        .ok_or_else(|| {
+                            io::Error::other("Buscá una actualización disponible primero.").into()
+                        })
+                })();
+                match result {
+                    Ok(update) => {
+                        installing = true;
+                        let proxy = install_proxy.clone();
+                        thread::spawn(move || {
+                            let prepared = update_install::Prepared::download(update, || {
+                                let _ = proxy.send_event(UiEvent::VerifyUpdate);
+                            });
+                            let _ = proxy.send_event(UiEvent::UpdatePrepared(id, prepared));
+                        });
+                    }
+                    Err(error) => answer(&webview, Answer::new(id, Err(error))),
+                }
+            }
+            Event::UserEvent(UiEvent::VerifyUpdate) => {
+                let _ = webview.evaluate_script("showUpdateVerification()");
+            }
+            Event::UserEvent(UiEvent::UpdatePrepared(id, prepared)) => {
+                let result = prepared.and_then(|prepared| {
+                    ensure_update_idle(&state)?;
+                    prepared.launch(isolated.then_some(&home))
+                });
+                match result {
+                    Ok(()) => {
+                        answer(&webview, Answer::new(id, Ok(Value::Null)));
+                        *control_flow = ControlFlow::Exit;
+                    }
+                    Err(error) => {
+                        installing = false;
+                        answer(&webview, Answer::new(id, Err(error)));
+                    }
                 }
             }
             Event::UserEvent(UiEvent::Answer(reply)) => answer(&webview, reply),
             _ => {}
         }
     })
+}
+
+fn ensure_update_idle(state: &State) -> Result<()> {
+    let manager = state
+        .lock()
+        .map_err(|_| io::Error::other("Reiniciá el gestor."))?;
+    if !manager.jobs.is_empty() {
+        return Err(io::Error::other(
+            "Esperá a que termine la operación del servidor y volvé a intentar.",
+        )
+        .into());
+    }
+    Ok(())
 }
 
 fn answer(webview: &wry::WebView, reply: Answer) {
@@ -344,6 +390,11 @@ fn asset(request: &Request<Vec<u8>>) -> Response<std::borrow::Cow<'static, [u8]>
             StatusCode::OK,
             "text/javascript; charset=utf-8",
             include_bytes!("../ui/world.js"),
+        ),
+        "/players.js" => (
+            StatusCode::OK,
+            "text/javascript; charset=utf-8",
+            include_bytes!("../ui/players.js"),
         ),
         "/world-settings.json" => (
             StatusCode::OK,

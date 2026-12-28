@@ -211,6 +211,7 @@ dialog .actions { justify-content: flex-end; margin-top: 18px }
 .header-actions button { font-size: 13px; min-height: 33px; padding: 5px 10px }
 #update-dialog p { margin-top: 10px; overflow-wrap: anywhere }
 #update-status { min-height: 22px; color: var(--text) }
+#updates-progress { display: block; width: 100%; accent-color: var(--accent-line); margin-top: 12px }
 .world-tools {
     position: sticky;
     top: 0;
@@ -297,3 +298,27 @@ dialog .actions { justify-content: flex-end; margin-top: 18px }
     .world-rule-control { width: min(100%, 260px) }
     .world-toggle { justify-self: start }
 }
+.player-filters { margin: 16px 0 10px }
+#players-count { color: var(--text); font-weight: 600; margin: 10px 0 2px }
+#players-source { font-size: 13px; margin: 0 0 12px }
+#players-status { padding: 10px 12px; border: 1px solid var(--line); border-radius: 8px }
+#players-status.error, .player-danger, .player-banned { color: var(--danger) }
+.players-list { display: grid; gap: 8px; padding: 0; list-style: none }
+.player-row {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 10px 14px;
+    padding: 12px;
+    border: 1px solid var(--line);
+    border-radius: 8px;
+    background: var(--raised);
+}
+.player-identity { flex: 1 1 155px; min-width: 0; overflow-wrap: anywhere }
+.player-identity small { display: block; color: var(--muted); font-variant-numeric: tabular-nums }
+.player-badges { display: flex; flex-wrap: wrap; gap: 5px }
+.player-badges .status { font-size: 12px; padding: 3px 8px }
+#player-manual { margin-top: 20px; padding-top: 16px; border-top: 1px solid var(--line) }
+#player-manual h3 { margin: 0 }
+#player-manual p { margin: 5px 0 }
+#player-dialog-target { color: var(--text); overflow-wrap: anywhere }

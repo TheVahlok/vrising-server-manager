@@ -23,6 +23,8 @@ pub fn dispatch(state: &State, method: &str, route: &str, input: Value) -> Resul
         let id = id.parse()?;
         match (method, *action) {
             ("GET", "details") => return manager.details(id),
+            ("GET", "players") => return manager.players(id),
+            ("POST", "players") => return manager.player_action(id, &input),
             ("GET", "log") => return manager.logs(id, false),
             ("GET", "steam-log") => return manager.logs(id, true),
             ("POST", "save") => return manager.save(id, &input),

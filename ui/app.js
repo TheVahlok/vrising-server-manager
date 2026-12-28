@@ -25,7 +25,7 @@ function api(path, data) {
         const timeout = setTimeout(() => {
             pending.delete(id);
             reject(new Error('El gestor no respondió a tiempo.'));
-        }, (path === 'pick-folder' || path === 'updates/download') ? 600_000 : 30_000);
+        }, (path === 'pick-folder' || path === 'updates/install') ? 600_000 : 30_000);
         pending.set(id, {resolve, reject, timeout});
         try {
             window.ipc.postMessage(JSON.stringify({id, path, data}));
@@ -97,6 +97,7 @@ async function refresh() {
 async function select(id) {
     selected = id;
     const request = ++generation;
+    resetPlayers();
     notice('');
     renderOverview();
     byId('tabs').hidden = true;
@@ -118,8 +119,6 @@ async function select(id) {
         presets.replaceChildren(...[...options].map(value => new Option(value || 'Personalizado', value)));
         presets.value = configured;
         loadWorldSettings(id, details);
-        byId('admins').value = details.admins;
-        byId('bans').value = details.bans;
         byId('tabs').hidden = false;
         showTab(currentTab);
     } catch (error) {
@@ -132,6 +131,7 @@ function showTab(tab) {
     for (const button of byId('tabs').querySelectorAll('button')) button.setAttribute('aria-current', String(button.dataset.tab === tab));
     for (const section of document.querySelectorAll('.tab')) section.hidden = section.id !== tab;
     if (tab === 'logs') loadLog();
+    if (tab === 'players') loadPlayers();
 }
 
 async function loadLog() {
@@ -228,11 +228,13 @@ byId('general').onsubmit = event => {
     for (const key of ['ListOnSteam', 'ListOnEOS']) value[key] = form.elements.namedItem(key).checked;
     save({kind: 'host', value});
 };
-byId('access').onsubmit = event => {
-    event.preventDefault();
-    save({kind: 'lists', admins: byId('admins').value, bans: byId('bans').value});
-};
-refresh().then(() => { if (servers.length) select(servers[0].id); }).catch(error => notice(error.message, true));
+initPlayers();
+refresh().then(async () => {
+    if (servers.length) await select(servers[0].id);
+    const result = await api('updates/started');
+    if (result === 'updated') notice('El gestor se actualizó correctamente.');
+    if (result === 'recovered') notice('No se pudo completar la actualización. Podés seguir usando la versión anterior.', true);
+}).catch(error => notice(error.message, true));
 setInterval(() => refresh().then(() => {
     if (currentTab === 'logs' && selected) loadLog();
 }).catch(() => {}), 3000);
@@ -240,34 +242,50 @@ setInterval(() => refresh().then(() => {
 const updateDialog = byId('update-dialog');
 const updateStatus = byId('update-status');
 const checkUpdate = byId('updates-check');
-const downloadUpdate = byId('updates-download');
+const installUpdate = byId('updates-install');
+const closeUpdate = byId('updates-close');
+const updateProgress = byId('updates-progress');
+
 byId('updates-open').onclick = async () => {
     updateDialog.showModal();
     try {
         const version = await api('updates/version');
-        byId('update-current').textContent = 'Versión instalada: ' + version;
+        byId('update-current').textContent = 'Versión instalada · ' + version;
     } catch (error) { updateStatus.textContent = error.message; }
+    if (!checkUpdate.disabled) checkUpdate.click();
 };
-byId('updates-close').onclick = () => updateDialog.close();
+closeUpdate.onclick = () => updateDialog.close();
+updateDialog.addEventListener('cancel', event => {
+    if (closeUpdate.disabled) event.preventDefault();
+});
 checkUpdate.onclick = async () => {
     checkUpdate.disabled = true;
-    downloadUpdate.hidden = true;
+    installUpdate.hidden = true;
     updateStatus.textContent = 'Consultando GitHub Releases…';
     try {
         const {update} = await api('updates/check');
-        updateStatus.textContent = update ? 'Disponible ' + update.tag + ' para Windows x64.' : 'Tenés la última versión estable.';
-        downloadUpdate.hidden = !update;
+        updateStatus.textContent = update
+            ? 'Disponible ' + update.tag + '. El gestor se abrirá de nuevo al terminar.'
+            : 'Tenés la última versión estable.';
+        installUpdate.hidden = !update;
     } catch (error) { updateStatus.textContent = error.message; }
     finally { checkUpdate.disabled = false; }
 };
-downloadUpdate.onclick = async () => {
-    downloadUpdate.disabled = checkUpdate.disabled = true;
-    updateStatus.textContent = 'Elegí dónde guardar el ZIP.';
+
+function showUpdateVerification() {
+    updateStatus.textContent = 'Verificando y preparando la actualización…';
+}
+
+installUpdate.onclick = async () => {
+    installUpdate.disabled = checkUpdate.disabled = closeUpdate.disabled = true;
+    updateProgress.hidden = false;
+    updateStatus.textContent = 'Descargando actualización…';
     try {
-        const result = await api('updates/download');
-        updateStatus.textContent = result
-            ? 'ZIP verificado y guardado en ' + result.path + '. Cerrá el gestor y extraé el paquete para actualizarlo.'
-            : 'Descarga cancelada.';
-    } catch (error) { updateStatus.textContent = error.message; }
-    finally { downloadUpdate.disabled = checkUpdate.disabled = false; }
+        await api('updates/install');
+        updateStatus.textContent = 'Instalando y reiniciando el gestor…';
+    } catch (error) {
+        updateStatus.textContent = error.message;
+        updateProgress.hidden = true;
+        installUpdate.disabled = checkUpdate.disabled = closeUpdate.disabled = false;
+    }
 };
