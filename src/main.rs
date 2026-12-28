@@ -21,11 +21,11 @@ use std::{
     thread,
 };
 use tao::{
-    dpi::LogicalSize,
+    dpi::{LogicalSize, PhysicalSize},
     event::{Event, WindowEvent},
     event_loop::{ControlFlow, EventLoopBuilder},
-    platform::windows::WindowExtWindows,
-    window::{Theme, WindowBuilder},
+    platform::windows::{IconExtWindows, WindowBuilderExtWindows, WindowExtWindows},
+    window::{Icon, Theme, WindowBuilder},
 };
 use windows_sys::Win32::{
     Foundation::{CloseHandle, ERROR_ALREADY_EXISTS, GetLastError, HANDLE},
@@ -190,8 +190,11 @@ fn run(home: PathBuf, isolated: bool, startup: update_install::Startup) -> Resul
     };
     let state: State = Arc::new(Mutex::new(Manager::open(home.clone())?));
     let event_loop = EventLoopBuilder::<UiEvent>::with_user_event().build();
+    const APP_ICON: u16 = 1;
     let window = WindowBuilder::new()
         .with_title(TITLE)
+        .with_window_icon(Icon::from_resource(APP_ICON, Some(PhysicalSize::new(16, 16))).ok())
+        .with_taskbar_icon(Icon::from_resource(APP_ICON, None).ok())
         .with_visible(false)
         .with_inner_size(LogicalSize::new(1190.0, 790.0))
         .with_min_inner_size(LogicalSize::new(650.0, 520.0))
