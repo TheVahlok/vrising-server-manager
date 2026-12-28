@@ -22,7 +22,7 @@ La importación registra las rutas. Para iniciar desde el panel, primero cerrá 
 - **Detener** y **Reiniciar** solicitan el apagado normal del proceso que arrancó el panel. Los servidores nuevos tienen RCON restringido al equipo local para este fin. Si la instancia no responde por RCON, el panel solicita el cierre desde su consola de Windows en segundo plano.
 - **Crear respaldo** copia la carpeta de datos completa cuando la instancia está detenida. El resultado indica la ubicación del respaldo.
 - **Configuración** edita puertos, visibilidad, contraseña y preset. **Reglas del mundo** permite buscar por nombre o descripción, filtrar por categoría y ajustar los valores con selectores, interruptores y campos numéricos. Si hay un preajuste activo, **Guardar como personalizado** usa sus reglas como base y guarda una copia de las reglas personalizadas anteriores si existían.
-- **Administradores y bloqueos** admite un SteamID64 por línea. Reiniciá la instancia para aplicar los cambios.
+- **Jugadores** muestra los nombres y estados detectados en el registro de la instancia y las entradas de sus listas de acceso. Podés buscar por nombre o SteamID64, banear o quitar un baneo, y dar o retirar permisos de administrador. También podés gestionar un SteamID64 que todavía no aparezca en la lista. Una vez autorizado, el jugador activa sus permisos con `adminauth` en el juego. Reiniciá la instancia para garantizar la aplicación de los baneos.
 - **Registros** muestra el tramo más reciente del log del servidor o de SteamCMD.
 - Cerrar la ventana apaga el gestor y deja activas las instancias que iniciaste. Al abrirlo de nuevo, podés volver a gestionarlas. Los procesos de servidor y SteamCMD se ejecutan en segundo plano y sus registros se consultan en la ventana.
 - Para compartir la aplicación, distribuí el ejecutable y esta guía. Cada persona ejecuta el panel en la computadora donde aloja sus servidores. Los perfiles, credenciales y partidas viven en `%LOCALAPPDATA%\VRisingServerManager` o en las carpetas importadas. Los respaldos contienen los archivos de configuración y partidas de esa instancia.
@@ -43,7 +43,7 @@ El binario queda en `target\release\vrising-server-manager.exe`. La interfaz vie
 
 Las versiones estables para Windows x64 se publican en [GitHub Releases de TheVahlok](https://github.com/TheVahlok/vrising-server-manager/releases/latest). Extraé el ZIP completo y ejecutá **VRising Server Manager.exe**. Cada release publica el SHA-256 del ZIP.
 
-Desde **Actualizaciones → Buscar actualización** podés consultar la última versión estable, guardar el ZIP y verificarlo con el SHA-256 publicado por GitHub. Cerrá la ventana del gestor y extraé la versión nueva. Los perfiles y las partidas se conservan en sus carpetas de datos. Las instancias que estén funcionando pueden seguir activas.
+Abrí **Actualizaciones** y elegí **Instalar actualización** cuando aparezca una versión nueva. El gestor descarga el paquete, verifica su SHA-256 y vuelve a abrirse con la nueva versión. Si la nueva versión no logra abrirse, el gestor restaura la anterior. La carpeta donde está el ejecutable debe permitir escritura. Los servidores en marcha, los perfiles y las partidas se conservan durante la actualización.
 
 ### Publicar una versión
 

@@ -1,4 +1,4 @@
-use crate::{process, rcon, world_settings};
+use crate::{players, process, rcon, world_settings};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use std::{
@@ -16,6 +16,8 @@ use std::{
 pub type Result<T> = std::result::Result<T, Box<dyn std::error::Error + Send + Sync>>;
 const HOST: &str = "ServerHostSettings.json";
 const GAME: &str = "ServerGameSettings.json";
+const ADMIN_LIST: &str = "adminlist.txt";
+const BAN_LIST: &str = "banlist.txt";
 
 #[derive(Clone, Deserialize, Serialize)]
 pub struct Server {
@@ -375,8 +377,6 @@ impl Manager {
         }
         Ok(json!({
             "host":host, "game":game, "worldError":world_error, "difficulty":difficulty, "worldInstalled":server.defaults(GAME).is_file(),
-            "admins":fs::read_to_string(server.settings("adminlist.txt")).unwrap_or_default(),
-            "bans":fs::read_to_string(server.settings("banlist.txt")).unwrap_or_default(),
             "presets":presets
         }))
     }
@@ -394,6 +394,112 @@ impl Manager {
             return Err(invalid("Detené esta instancia antes de continuar."));
         }
         Ok(())
+    }
+
+    pub fn players(&self, id: u64) -> Result<Value> {
+        let server = self.server(id)?;
+        let running = self.pid(&server).is_some();
+        let busy = self.jobs.contains_key(&id);
+        let (mut players, coverage) = match players::from_log(&server.log()) {
+            Ok((players, truncated)) => (players, if truncated { "recent" } else { "full" }),
+            Err(_) => (Default::default(), "unavailable"),
+        };
+        for (file, default) in [
+            (ADMIN_LIST, false),
+            (BAN_LIST, false),
+            (ADMIN_LIST, true),
+            (BAN_LIST, true),
+        ] {
+            let path = if default {
+                server.defaults(file)
+            } else {
+                server.settings(file)
+            };
+            let list = players::read_list(&path)?;
+            for id in players::list_ids(&list) {
+                let player = players.entry(id.into()).or_default();
+                if file == ADMIN_LIST {
+                    player.admin = true;
+                    player.default_admin |= default;
+                } else {
+                    player.banned = true;
+                    player.default_ban |= default;
+                }
+            }
+        }
+        let state = if busy {
+            "busy"
+        } else if running {
+            "running"
+        } else {
+            match process::external_server(&server.executable()) {
+                Ok(false) => "stopped",
+                Ok(true) | Err(_) => "unknown",
+            }
+        };
+        let players = players
+            .into_iter()
+            .map(|(id, mut player)| {
+                player.online = match state {
+                    "running" => player.online,
+                    "stopped" => Some(false),
+                    _ => None,
+                };
+                json!({"id":id, "player":player})
+            })
+            .collect::<Vec<_>>();
+        Ok(json!({"players":players, "state":state, "coverage":coverage}))
+    }
+
+    pub fn player_action(&self, id: u64, request: &Value) -> Result<Value> {
+        let server = self.server(id)?;
+        self.idle(&server)?;
+        let steam_id = field(request, "steamId")?.trim();
+        if !players::valid_id(steam_id) {
+            return Err(invalid("Ingresá un SteamID64 de 17 dígitos."));
+        }
+        let (file, add, message) = match field(request, "operation")? {
+            "grant" => (
+                ADMIN_LIST,
+                true,
+                "Permiso guardado. El jugador puede activarlo con adminauth en el juego.",
+            ),
+            "revoke" => (
+                ADMIN_LIST,
+                false,
+                "Permiso retirado de la lista. Reiniciá la instancia si el jugador ya lo tenía activo.",
+            ),
+            "ban" => (
+                BAN_LIST,
+                true,
+                "Baneo guardado. Reiniciá la instancia para garantizar que se aplique.",
+            ),
+            "unban" => (
+                BAN_LIST,
+                false,
+                "Baneo retirado de la lista. Reiniciá la instancia para garantizar que se aplique.",
+            ),
+            _ => return Err(invalid("Acción de jugador desconocida.")),
+        };
+        let defaults = players::read_list(&server.defaults(file))?;
+        if players::list_ids(&defaults).any(|id| id == steam_id) {
+            if add {
+                return Ok(
+                    json!({"message":"Este jugador ya está en la lista de la instalación."}),
+                );
+            }
+            return Err(invalid(
+                "Esta entrada pertenece a la lista predeterminada de la instalación.",
+            ));
+        }
+        let path = server.settings(file);
+        let current = players::read_list(&path)?;
+        if let Some(next) = players::edit_list(&current, steam_id, add) {
+            write_atomic(&path, next.as_bytes())?;
+            Ok(json!({"message":message}))
+        } else {
+            Ok(json!({"message":"La lista ya estaba actualizada."}))
+        }
     }
 
     pub fn save(&mut self, id: u64, request: &Value) -> Result<Value> {
@@ -470,12 +576,6 @@ impl Manager {
                 write_json(&server.settings(HOST), &host)?;
             }
             "game" => self.save_world(&server, request)?,
-            "lists" => {
-                let admins = ids(field(request, "admins")?)?;
-                let bans = ids(field(request, "bans")?)?;
-                write_atomic(&server.settings("adminlist.txt"), admins.as_bytes())?;
-                write_atomic(&server.settings("banlist.txt"), bans.as_bytes())?;
-            }
             _ => return Err(invalid("Configuración desconocida.")),
         }
         Ok(json!({"message":"Guardado. Reiniciá el servidor para aplicar la configuración."}))
@@ -716,21 +816,6 @@ fn copy_tree(source: &Path, destination: &Path) -> Result<()> {
         }
     }
     Ok(())
-}
-
-fn ids(input: &str) -> Result<String> {
-    let mut seen = std::collections::HashSet::new();
-    let mut result = String::new();
-    for line in input.lines().map(str::trim).filter(|line| !line.is_empty()) {
-        if line.len() != 17 || !line.bytes().all(|byte| byte.is_ascii_digit()) {
-            return Err(invalid("Usá un SteamID64 de 17 dígitos por línea."));
-        }
-        if seen.insert(line) {
-            result.push_str(line);
-            result.push('\n');
-        }
-    }
-    Ok(result)
 }
 
 fn number(input: Option<&Value>, min: u16, max: u16, name: &str) -> Result<u16> {

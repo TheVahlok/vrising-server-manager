@@ -39,7 +39,7 @@ pub struct Update {
 }
 
 pub fn check() -> Result<Option<Update>> {
-    let output = curl()
+    let output = curl()?
         .args([
             "--max-time",
             "12",
@@ -129,26 +129,13 @@ fn version(value: &str) -> Option<(u32, u32, u32)> {
 }
 
 impl Update {
-    pub fn filename(&self) -> &str {
-        &self.filename
-    }
-
     pub fn info(&self) -> Value {
         json!({"tag":self.tag, "bytes":self.size})
     }
 
-    pub fn download(self, destination: &Path) -> Result<Value> {
-        let temporary = destination.with_extension(format!("{}.part", crate::rcon::password()?));
-        let result = self.download_verified(&temporary, destination);
-        if result.is_err() {
-            let _ = fs::remove_file(&temporary);
-        }
-        result.map(|()| json!({"path":crate::manager::display_path(destination)}))
-    }
-
-    fn download_verified(&self, temporary: &Path, destination: &Path) -> Result<()> {
+    pub fn download_verified(&self, destination: &Path, verifying: impl FnOnce()) -> Result<()> {
         let url = format!("{DOWNLOADS}/{}/{}", self.tag, self.filename);
-        let status = curl()
+        let status = curl()?
             .args([
                 "--fail",
                 "--location",
@@ -160,17 +147,18 @@ impl Update {
             ])
             .arg(self.size.to_string())
             .arg("--output")
-            .arg(temporary)
+            .arg(destination)
             .arg(url)
             .stderr(Stdio::null())
             .status()?;
-        if !status.success() || fs::metadata(temporary)?.len() != self.size {
+        if !status.success() || fs::metadata(destination)?.len() != self.size {
             return Err(io::Error::other("No se pudo descargar el paquete completo.").into());
         }
-        let checksum = Command::new("powershell.exe")
+        verifying();
+        let checksum = powershell()?
             .args(["-NoProfile", "-NonInteractive", "-Command",
-                "(Get-FileHash -LiteralPath $env:VR_MANAGER_UPDATE_FILE -Algorithm SHA256 -ErrorAction Stop).Hash"])
-            .env("VR_MANAGER_UPDATE_FILE", temporary).creation_flags(CREATE_NO_WINDOW).output()?;
+                "$ErrorActionPreference = 'Stop'; $file = [IO.File]::OpenRead($env:VR_MANAGER_UPDATE_FILE); $sha = [Security.Cryptography.SHA256]::Create(); try { [BitConverter]::ToString($sha.ComputeHash($file)).Replace('-', '') } finally { $sha.Dispose(); $file.Dispose() }"])
+            .env("VR_MANAGER_UPDATE_FILE", destination).output()?;
         if !checksum.status.success()
             || !String::from_utf8_lossy(&checksum.stdout)
                 .trim()
@@ -181,14 +169,25 @@ impl Update {
             )
             .into());
         }
-        fs::rename(temporary, destination)?;
         Ok(())
     }
 }
 
-fn curl() -> Command {
-    let mut command = Command::new("curl.exe");
-    command.creation_flags(CREATE_NO_WINDOW).args([
+pub fn powershell() -> io::Result<Command> {
+    system_command("WindowsPowerShell/v1.0/powershell.exe")
+}
+
+fn system_command(name: &str) -> io::Result<Command> {
+    let root = std::env::var_os("SystemRoot")
+        .ok_or_else(|| io::Error::other("No se encontró la carpeta de Windows."))?;
+    let mut command = Command::new(Path::new(&root).join("System32").join(name));
+    command.creation_flags(CREATE_NO_WINDOW);
+    Ok(command)
+}
+
+fn curl() -> io::Result<Command> {
+    let mut command = system_command("curl.exe")?;
+    command.args([
         "--disable",
         "--silent",
         "--show-error",
@@ -199,7 +198,7 @@ fn curl() -> Command {
         "--user-agent",
         "TheVahlok-VRisingServerManager",
     ]);
-    command
+    Ok(command)
 }
 
 #[cfg(test)]

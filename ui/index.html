@@ -6,6 +6,7 @@
 <title>V Rising · Gestor de servidores</title>
 <link rel="stylesheet" href="/style.css">
 <script src="/world.js" defer></script>
+<script src="/players.js" defer></script>
 <script src="/app.js" defer></script>
 </head>
 <body>
@@ -28,7 +29,7 @@
 </div><p id="job" role="status" hidden></p>
 </div>
 <nav class="tabs" id="tabs" aria-label="Secciones del servidor">
-<button data-tab="general">Configuración</button><button data-tab="world">Reglas del mundo</button><button data-tab="access">Administradores y bloqueos</button><button data-tab="logs">Registros</button>
+<button data-tab="general">Configuración</button><button data-tab="world">Reglas del mundo</button><button data-tab="players">Jugadores</button><button data-tab="logs">Registros</button>
 </nav>
 <form id="general" class="panel tab">
 <h2>Configuración del servidor</h2>
@@ -65,11 +66,27 @@
 <p id="world-empty" hidden></p>
 <div id="world-groups"></div>
 </form>
-<form id="access" class="panel tab" hidden>
-<h2>Administradores y bloqueos</h2><p>Ingresá un SteamID64 por línea.</p>
-<div class="fields"><label>Administradores<textarea id="admins" spellcheck="false" rows="7"></textarea></label><label>Jugadores bloqueados<textarea id="bans" spellcheck="false" rows="7"></textarea></label></div>
-<button class="primary">Guardar listas</button>
+<section id="players" class="panel tab" hidden>
+<div class="summary-title"><h2>Jugadores</h2><button id="players-refresh" type="button">Actualizar</button></div>
+<div class="world-filters player-filters">
+<label>Buscar jugadores<input id="players-search" type="search" placeholder="Nombre o SteamID64" autocomplete="off"></label>
+<label>Filtrar por<select id="players-filter"><option value="">Todos</option><option value="online">Conectados</option><option value="offline">Desconectados</option><option value="admin">Administradores</option><option value="banned">Baneados</option></select></label>
+</div>
+<p id="players-count" role="status"></p>
+<p id="players-source"></p>
+<p id="players-status" role="status" hidden></p>
+<ul id="players-list" class="players-list" aria-label="Jugadores detectados"></ul>
+<p id="players-empty" hidden></p>
+<form id="player-manual">
+<h3>Gestionar por SteamID64</h3>
+<p>Podés actuar sobre un jugador aunque todavía no aparezca en la lista.</p>
+<div class="world-filters player-filters">
+<label>SteamID64<input name="steamId" inputmode="numeric" pattern="[0-9]{17}" maxlength="17" placeholder="17 dígitos" autocomplete="off" required></label>
+<label>Acción<select name="operation"><option value="ban">Banear</option><option value="unban">Quitar baneo</option><option value="grant">Dar admin</option><option value="revoke">Quitar admin</option></select></label>
+</div>
+<button type="submit" id="player-manual-submit" disabled>Continuar</button>
 </form>
+</section>
 <section id="logs" class="panel tab" hidden>
 <div class="summary-title"><h2>Registros</h2><div class="actions"><select id="log-type" aria-label="Tipo de registro"><option value="log">Servidor</option><option value="steam-log">SteamCMD</option></select><button id="refresh-log">Actualizar</button></div></div>
 <pre id="log"></pre>
@@ -91,10 +108,19 @@
 <p class="update-source">Canal oficial · TheVahlok</p>
 <p id="update-current"></p>
 <p id="update-status" role="status"></p>
+<progress id="updates-progress" aria-label="Progreso de la actualización" hidden></progress>
 <div class="actions">
 <button id="updates-close" type="button">Cerrar</button>
 <button id="updates-check" type="button">Buscar actualización</button>
-<button id="updates-download" class="primary" type="button" hidden>Guardar ZIP</button>
+<button id="updates-install" class="primary" type="button" hidden>Instalar actualización</button>
 </div>
+</dialog>
+<dialog id="player-dialog" aria-labelledby="player-dialog-title" aria-describedby="player-dialog-description">
+<form id="player-confirm-form">
+<h2 id="player-dialog-title"></h2>
+<p id="player-dialog-target"></p>
+<p id="player-dialog-description"></p>
+<div class="actions"><button type="button" id="player-cancel" autofocus>Cancelar</button><button class="primary" type="submit" id="player-confirm"></button></div>
+</form>
 </dialog>
 </body></html>
