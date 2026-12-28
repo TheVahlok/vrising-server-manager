@@ -12,30 +12,47 @@
 <script src="/app.js" defer></script>
 </head>
 <body>
-<header><div class="brand"><span class="mark" aria-hidden="true">VR</span><div><strong>V Rising</strong><small>Gestor de servidores</small></div></div><div class="header-actions"><span class="local"><i></i> Equipo local</span><button id="updates-open" type="button">Actualizaciones</button></div></header>
+<header>
+<div class="brand"><span class="mark" aria-hidden="true">VR</span><div><strong>V Rising</strong><small>Gestor de servidores</small></div></div>
+<div class="header-actions"><span class="local"><i></i> Equipo local</span><button id="updates-open" type="button"><span class="button-glyph" aria-hidden="true">↻</span> Actualizaciones</button></div>
+</header>
 <div class="layout">
 <aside>
-<div class="sidebar-head"><h2>Servidores</h2><span id="count"></span></div>
+<div class="sidebar-head"><div><h2>Servidores</h2></div><span id="count"></span></div>
 <nav id="servers" aria-label="Servidores"></nav>
-<div class="sidebar-actions"><button id="new" class="primary">Crear servidor</button><button id="import">Importar instalación</button></div>
+<div class="sidebar-actions"><button id="new" class="primary"><span class="button-glyph" aria-hidden="true">＋</span> Crear servidor</button><button id="import">Importar instalación</button></div>
 </aside>
 <main>
 <p id="notice" role="status" hidden></p>
-<section id="welcome" class="panel"><h1>Servidores de V Rising</h1><p>Creá una instancia con SteamCMD o registrá una instalación existente.</p><button id="welcome-new" class="primary">Crear servidor</button></section>
+<section id="welcome" class="panel">
+<div class="welcome-glow" aria-hidden="true"></div>
+<div class="welcome-emblem" aria-hidden="true"><span>V</span></div>
+<h1>Servidores de V Rising</h1>
+<p class="welcome-lead">Creá una instancia con SteamCMD o registrá una instalación existente.</p>
+<button id="welcome-new" class="primary">Crear servidor</button>
+</section>
 <section id="detail" hidden>
 <div class="summary panel">
+<div class="summary-ornament" aria-hidden="true"></div>
 <div class="summary-title"><div><h1 id="name"></h1><p id="address"></p></div><span id="status" class="status" role="status"></span></div>
-<div class="actions">
-<button id="install" data-op="install">Instalar con SteamCMD</button><button id="start" data-op="start" class="primary">Iniciar</button>
-<button id="stop" data-op="stop">Detener</button><button id="restart" data-op="restart">Reiniciar</button><button id="backup" data-op="backup">Crear respaldo</button>
+<div class="action-groups">
+<div class="action-group" role="group" aria-label="Operación">
+<h2 class="action-group-title">Operación</h2>
+<button id="install" data-op="install">Instalar con SteamCMD</button><button id="start" data-op="start" class="primary"><span class="button-glyph" aria-hidden="true">▶</span> Iniciar</button>
+<button id="stop" data-op="stop">Detener</button><button id="restart" data-op="restart">Reiniciar</button>
+</div>
+<div class="action-group" role="group" aria-label="Respaldos">
+<h2 class="action-group-title">Respaldos</h2>
+<button id="backup" data-op="backup">Crear respaldo</button>
 <button id="open-backups" type="button">Abrir carpeta de respaldos</button>
+</div>
 </div><p id="job" role="status" hidden></p>
 </div>
 <nav class="tabs" id="tabs" aria-label="Secciones del servidor">
 <button data-tab="general">Configuración</button><button data-tab="world">Reglas del mundo</button><button data-tab="players">Jugadores</button><button data-tab="logs">Registros</button>
 </nav>
 <form id="general" class="panel tab">
-<h2>Configuración del servidor</h2>
+<div class="section-heading"><h2>Configuración del servidor</h2></div>
 <div class="fields">
 <label>Nombre<input name="Name" required maxlength="100"></label>
 <div class="password-field">
@@ -57,7 +74,7 @@
 <details><summary>Carpetas de esta instancia</summary><dl><dt>Instalación</dt><dd id="root"></dd><dt>Datos y partida</dt><dd id="data"></dd></dl></details>
 </form>
 <form id="world" class="panel tab" hidden>
-<h2>Reglas del mundo</h2>
+<div class="section-heading"><h2>Reglas del mundo</h2></div>
 <p>Los cambios se aplican al reiniciar el servidor.</p>
 <p id="world-preset" class="world-preset" hidden></p>
 <div id="world-tools" class="world-tools">
@@ -78,7 +95,7 @@
 <div id="world-groups"></div>
 </form>
 <section id="players" class="panel tab" hidden>
-<div class="summary-title"><h2>Jugadores</h2><div class="actions">
+<div class="summary-title"><div><h2>Jugadores</h2></div><div class="actions">
 <button id="teleport-self" type="button" aria-haspopup="dialog">Ir a un punto del mapa</button>
 <button id="players-refresh" type="button">Actualizar</button>
 </div></div>
@@ -102,7 +119,7 @@
 </form>
 </section>
 <section id="logs" class="panel tab" hidden>
-<div class="summary-title"><h2>Registros</h2><div class="actions"><select id="log-type" aria-label="Tipo de registro"><option value="log">Servidor</option><option value="steam-log">SteamCMD</option></select><button id="refresh-log">Actualizar</button></div></div>
+<div class="summary-title"><div><h2>Registros</h2></div><div class="actions"><select id="log-type" aria-label="Tipo de registro"><option value="log">Servidor</option><option value="steam-log">SteamCMD</option></select><button id="refresh-log">Actualizar</button></div></div>
 <pre id="log"></pre>
 </section>
 </section>
