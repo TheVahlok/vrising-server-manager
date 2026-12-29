@@ -806,10 +806,13 @@ impl Manager {
                     }
                 }
             };
+            let (last_backup_ms, backup_count) = backup_summary(&self.home, server.id);
             result.push(json!({
                 "id":server.id, "name":host["Name"].as_str().unwrap_or(&server.label),
                 "root":display_path(&server.root), "data":display_path(&server.data),
                 "port":host["Port"], "query":host["QueryPort"], "running":session.is_some(), "state":state,
+                "maxPlayers":host["MaxConnectedUsers"], "preset":host["GameSettingsPreset"],
+                "lastBackupMs":last_backup_ms, "backupCount":backup_count,
                 "installed":installed, "managed":server.managed, "setupPending":server.setup_pending,
                 "steamJob":steam_busy, "job":self.jobs.get(&server.id).map(|job| &job.label),
                 "message":self.messages.get(&server.id).map(|notice| &notice.text),
@@ -2560,6 +2563,33 @@ fn backup_folder(home: &Path, id: u64) -> PathBuf {
     home.join("backups").join(id.to_string())
 }
 
+// Read-only summary of finished backups for the Overview panel. Partial staging folders are ignored.
+fn backup_summary(home: &Path, id: u64) -> (Option<u64>, usize) {
+    let Ok(entries) = fs::read_dir(backup_folder(home, id)) else {
+        return (None, 0);
+    };
+    let mut count = 0usize;
+    let mut latest_ms: Option<u64> = None;
+    for entry in entries.flatten() {
+        if entry.file_name().to_string_lossy().ends_with(".partial") {
+            continue;
+        }
+        let Ok(meta) = entry.metadata() else {
+            continue;
+        };
+        count += 1;
+        if let Some(ms) = meta
+            .modified()
+            .ok()
+            .and_then(|time| time.duration_since(UNIX_EPOCH).ok())
+            .map(|duration| duration.as_millis() as u64)
+        {
+            latest_ms = Some(latest_ms.map_or(ms, |prev| prev.max(ms)));
+        }
+    }
+    (latest_ms, count)
+}
+
 fn running_now(home: &Path, server: &Server) -> bool {
     let recorded = fs::read_to_string(home.join(format!("{}.pid", server.id)))
         .ok()
@@ -2705,6 +2735,29 @@ mod tests {
                 "Password": "clave", "ListOnSteam": false, "ListOnEOS": false
             }
         })
+    }
+
+    #[test]
+    fn list_exposes_backup_summary_without_partial_staging() -> Result<()> {
+        let home = temp_home();
+        let mut manager = Manager::open(home.0.clone())?;
+        let id = manager.create(&json!({"name":"Respaldo"}))?["id"].as_u64().unwrap();
+        let first = manager.list();
+        assert_eq!(first[0]["backupCount"], 0);
+        assert_eq!(first[0]["lastBackupMs"], Value::Null);
+
+        let folder = backup_folder(&home.0, id);
+        fs::create_dir_all(folder.join("111.partial"))?;
+        fs::write(folder.join("111.partial/file.bin"), b"partial")?;
+        assert_eq!(manager.list()[0]["backupCount"], 0);
+
+        fs::create_dir_all(folder.join("222"))?;
+        assert_eq!(manager.list()[0]["backupCount"], 1);
+        assert!(manager.list()[0]["lastBackupMs"].as_u64().is_some());
+
+        fs::write(folder.join("older.zip"), b"zip")?;
+        assert_eq!(manager.list()[0]["backupCount"], 2);
+        Ok(())
     }
 
     #[test]

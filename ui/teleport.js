@@ -9,15 +9,15 @@ const teleportModes = {
 const worldMapBounds = {west: -2700, east: -250, south: -2050, north: 350};
 // Coordinates are X/Z in the game world. Regions are approximate visual guides.
 const worldMapRegions = [
-    ['Bosques de Oakveil', -2335, 65, 300, 265, '#3e5c4d'],
-    ['Gloomrot norte', -1720, 125, 370, 240, '#535d50'],
-    ['Gloomrot sur', -1580, -210, 350, 220, '#635c45'],
-    ['Bosque maldito', -705, -35, 380, 285, '#4d535c'],
-    ['Colinas de Silverlight', -2250, -705, 350, 400, '#6c594b'],
-    ['Granjas de Dunley', -1385, -700, 505, 420, '#665e41'],
-    ['Ruinas de Mortium', -530, -530, 225, 295, '#654357'],
-    ['Montañas sagradas', -710, -1010, 235, 230, '#546275'],
-    ['Bosques de Farbane', -1435, -1510, 790, 435, '#40534a'],
+    ['Bosques de Oakveil', -2335, 65, 300, 265, '#6f3a4e'],
+    ['Gloomrot norte', -1720, 125, 370, 240, '#5c3d46'],
+    ['Gloomrot sur', -1580, -210, 350, 220, '#6b4a42'],
+    ['Bosque maldito', -705, -35, 380, 285, '#4e3648'],
+    ['Colinas de Silverlight', -2250, -705, 350, 400, '#774746'],
+    ['Granjas de Dunley', -1385, -700, 505, 420, '#6f513f'],
+    ['Ruinas de Mortium', -530, -530, 225, 295, '#7b3453'],
+    ['Montañas sagradas', -710, -1010, 235, 230, '#574157'],
+    ['Bosques de Farbane', -1435, -1510, 790, 435, '#4d3b40'],
 ];
 const worldMapPoints = [
     ['Portal de Oakveil · oeste', -2465, -286], ['Portal de Oakveil · norte', -2175, 87],
@@ -157,25 +157,26 @@ function drawTeleportMap() {
     const sz = height / (north - south);
     const plot = (x, z) => [(x - west) * sx, (north - z) * sz];
     const ocean = ctx.createLinearGradient(0, 0, width, height);
-    ocean.addColorStop(0, '#20282d');
-    ocean.addColorStop(1, '#17171f');
+    ocean.addColorStop(0, '#1a0d16');
+    ocean.addColorStop(1, '#0d070c');
     ctx.fillStyle = ocean;
     ctx.fillRect(0, 0, width, height);
 
     for (const [name, x, z, rx, rz, color] of worldMapRegions) {
         const [px, py] = plot(x, z);
-        const gradient = ctx.createRadialGradient(px, py, 2, px, py, rx * sx);
-        gradient.addColorStop(0, color);
-        gradient.addColorStop(1, color + '22');
+        const gradient = ctx.createRadialGradient(px, py, 4, px, py, Math.max(rx * sx, rz * sz));
+        gradient.addColorStop(0, color + '99');
+        gradient.addColorStop(1, color + '18');
         ctx.beginPath();
         ctx.ellipse(px, py, rx * sx, rz * sz, 0, 0, 2 * Math.PI);
         ctx.fillStyle = gradient;
         ctx.fill();
-        ctx.strokeStyle = color + 'c0';
+        ctx.lineWidth = 1.2;
+        ctx.strokeStyle = color + 'bb';
         ctx.stroke();
     }
 
-    ctx.strokeStyle = '#f1d5ac24';
+    ctx.strokeStyle = '#f0c76e14';
     ctx.lineWidth = 1;
     ctx.beginPath();
     for (let x = -2500; x <= -500; x += 250) {
@@ -190,21 +191,21 @@ function drawTeleportMap() {
     }
     ctx.stroke();
 
-    ctx.font = '600 16px system-ui';
+    ctx.font = '600 13px "Instrument Sans", system-ui';
     ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';
     for (const [name, x, z] of worldMapRegions) {
         const [px, py] = plot(x, z);
-        ctx.strokeStyle = '#202029';
+        ctx.strokeStyle = 'rgba(15, 5, 11, .85)';
         ctx.lineWidth = 4;
         ctx.strokeText(name, px, py);
-        ctx.fillStyle = '#ebdfcb';
+        ctx.fillStyle = '#f0d7df';
         ctx.fillText(name, px, py);
     }
     for (const [, x, z] of worldMapPoints) {
         const [px, py] = plot(x, z);
-        ctx.fillStyle = '#ebc987';
-        ctx.fillRect(px - 2, py - 2, 4, 4);
+        ctx.fillStyle = '#efc76e';
+        ctx.fillRect(px - 3, py - 3, 6, 6);
     }
 
     const selectedPoint = byId('teleport-point');
@@ -214,11 +215,15 @@ function drawTeleportMap() {
     }
     const [x, y] = plot(teleportPoint.x, teleportPoint.z);
     ctx.beginPath();
-    ctx.arc(x, y, 9, 0, Math.PI * 2);
-    ctx.fillStyle = '#7e2948';
+    ctx.arc(x, y, 12, 0, Math.PI * 2);
+    ctx.fillStyle = 'rgba(223, 49, 87, .28)';
     ctx.fill();
-    ctx.strokeStyle = '#ffe0b7';
-    ctx.lineWidth = 2;
+    ctx.beginPath();
+    ctx.arc(x, y, 7, 0, Math.PI * 2);
+    ctx.fillStyle = '#df3157';
+    ctx.fill();
+    ctx.strokeStyle = '#fff1f5';
+    ctx.lineWidth = 2.5;
     ctx.stroke();
     const detail = [teleportPoint.label, 'X ' + teleportPoint.x + ' · Z ' + teleportPoint.z].filter(Boolean).join(' · ');
     if (selectedPoint.textContent !== detail) selectedPoint.textContent = detail;
