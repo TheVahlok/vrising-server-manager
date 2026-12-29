@@ -3194,7 +3194,8 @@ mod tests {
         let path =
             std::env::temp_dir().join(format!("vrmanager-move-test-{}", rcon::password().unwrap()));
         fs::create_dir_all(&path).unwrap();
-        TempWs(path)
+        // The Windows runner's TEMP can use an 8.3 alias. The manager stores canonical paths.
+        TempWs(clean_canonical(&path).unwrap())
     }
 
     fn home_backup(home: &Path, id: u64) -> PathBuf {
