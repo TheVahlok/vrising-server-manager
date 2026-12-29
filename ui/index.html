@@ -4,7 +4,9 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <title>V Rising · Gestor de servidores</title>
+<link rel="stylesheet" href="/tokens.css">
 <link rel="stylesheet" href="/style.css">
+<script src="/icons.js" defer></script>
 <script src="/world.js" defer></script>
 <script src="/teleport.js" defer></script>
 <script src="/items.js" defer></script>
@@ -12,281 +14,525 @@
 <script src="/app.js" defer></script>
 </head>
 <body>
-<header>
-<div class="brand"><span class="mark" aria-hidden="true">VR</span><div><strong>V Rising</strong><small>Gestor de servidores</small></div></div>
-<div class="header-actions"><span class="local"><i></i> Equipo local</span><button id="updates-open" type="button"><span class="button-glyph" aria-hidden="true">↻</span> Actualizaciones</button></div>
+<div class="app-shell">
+<header class="topbar" data-drag-region>
+    <button class="brand" id="brand-home" type="button" title="Ir al resumen del servidor seleccionado">
+        <span class="brand-crest" aria-hidden="true">
+            <svg viewBox="0 0 32 36"><path d="M16 1 L19 6 L25 3 L24 9 L30 7 L28 23 L16 35 L4 23 L2 7 L8 9 L7 3 L13 6 Z" fill="#9d1b38" stroke="#ea4b6d" stroke-width="1.2"/><path d="M8.5 11 H12.3 L16 23 L19.7 11 H23.5 L16 31 Z" fill="#fff1f5"/><path d="M13.5 8 H18.5 L16 12 Z" fill="#f0c76e"/></svg>
+        </span>
+        <span><strong>V Rising</strong><small>Gestor de servidores</small></span>
+    </button>
+    <span class="brand-sep" aria-hidden="true"></span>
+    <span class="switch-label">Servidores <span id="count"></span></span>
+    <nav id="servers" class="server-switch" aria-label="Servidores"></nav>
+    <button id="new" class="topbar-create" type="button" title="Crear servidor"><span data-ic="plus" aria-hidden="true"></span><span class="btn-label">Crear</span></button>
+    <button id="import" class="icon-btn" type="button" title="Importar instalación existente" aria-label="Importar instalación"><span data-ic="folder-input" aria-hidden="true"></span></button>
+    <div class="topbar-drag" aria-hidden="true"></div>
+    <div class="topbar-tools">
+        <button id="updates-open" class="icon-btn" type="button" title="Actualizaciones del gestor" aria-label="Actualizaciones">
+            <span data-ic="download" aria-hidden="true"></span><span class="notify-dot" id="update-badge" hidden></span>
+        </button>
+    </div>
+    <div class="win-controls">
+        <button id="win-min" class="win-btn" type="button" aria-label="Minimizar" title="Minimizar">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M5 12h14"/></svg>
+        </button>
+        <button id="win-max" class="win-btn" type="button" aria-label="Maximizar o restaurar" title="Maximizar o restaurar">
+            <svg id="win-ico-max" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><rect x="5" y="5" width="14" height="14"/></svg>
+            <svg id="win-ico-restore" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true" hidden><path d="M8 8V5h11v11h-3"/><rect x="5" y="8" width="11" height="11"/></svg>
+        </button>
+        <button id="win-close" class="win-btn win-close" type="button" aria-label="Ocultar en el área de notificación" title="Ocultar en el área de notificación (los servidores siguen)">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M18 6 6 18M6 6l12 12"/></svg>
+        </button>
+    </div>
 </header>
-<div class="layout">
-<aside>
-<div class="sidebar-head"><div><h2>Servidores</h2></div><span id="count"></span></div>
-<nav id="servers" aria-label="Servidores"></nav>
-<div class="sidebar-actions"><button id="new" class="primary"><span class="button-glyph" aria-hidden="true">＋</span> Crear servidor</button><button id="import">Importar instalación</button></div>
-</aside>
-<main>
-<p id="notice" role="status" hidden></p>
-<section id="welcome" class="panel">
-<div class="welcome-glow" aria-hidden="true"></div>
-<div class="welcome-emblem" aria-hidden="true"><span>V</span></div>
-<h1>Servidores de V Rising</h1>
-<p class="welcome-lead">Creá una instancia con SteamCMD o registrá una instalación existente.</p>
-<button id="welcome-new" class="primary">Crear servidor</button>
-</section>
-<section id="detail" hidden>
-<div class="summary panel">
-<div class="summary-ornament" aria-hidden="true"></div>
-<div class="summary-title"><div><h1 id="name"></h1><p id="address"></p></div><span id="status" class="status" role="status"></span></div>
-<div class="action-groups">
-<div class="action-group" role="group" aria-label="Operación">
-<h2 class="action-group-title">Operación</h2>
-<button id="install" data-op="install">Instalar con SteamCMD</button><button id="start" data-op="start" class="primary"><span class="button-glyph" aria-hidden="true">▶</span> Iniciar</button>
-<button id="stop" data-op="stop">Detener</button><button id="restart" data-op="restart">Reiniciar</button>
-</div>
-<div class="action-group" role="group" aria-label="Respaldos">
-<h2 class="action-group-title">Respaldos</h2>
-<button id="backup" data-op="backup">Crear respaldo</button>
-<button id="open-backups" type="button">Abrir carpeta de respaldos</button>
-</div>
-<div class="action-group" role="group" aria-label="Instancia">
-<h2 class="action-group-title">Instancia</h2>
-<button id="move-server" type="button">Mover instalación</button>
-<button id="delete-server" type="button">Eliminar servidor</button>
-</div>
-</div><p id="job" role="status" hidden></p>
-</div>
-<nav class="tabs" id="tabs" aria-label="Secciones del servidor">
-<button data-tab="general">Configuración</button><button data-tab="world">Reglas del mundo</button><button data-tab="network">Red y túnel</button><button data-tab="players">Jugadores</button><button data-tab="logs">Registros</button>
-</nav>
-<form id="general" class="panel tab">
-<div class="section-heading"><h2>Configuración del servidor</h2></div>
-<div class="fields">
-<label>Nombre<input name="Name" required maxlength="100"></label>
-<div class="password-field">
-<label for="host-password">Contraseña de acceso</label>
-<div class="inline-controls">
-<input id="host-password" name="Password" type="password" autocomplete="new-password" spellcheck="false">
-<button id="password-toggle" type="button" aria-controls="host-password" disabled>Mostrar</button>
-<button id="password-copy" type="button" aria-label="Copiar contraseña" disabled>Copiar</button>
-</div>
-<p class="copy-status" id="password-status" role="status" hidden></p>
-</div>
-<label>Puerto de juego<input name="Port" type="number" min="1" max="65535" required></label>
-<label>Puerto de consulta<input name="QueryPort" type="number" min="1" max="65535" required></label>
-<label>Máximo de jugadores<input name="MaxConnectedUsers" type="number" min="1" max="128" required></label>
-<label>Preset<select name="GameSettingsPreset"></select></label>
-</div>
-<div class="checks"><label><input name="ListOnSteam" type="checkbox"> Listar en Steam</label><label><input name="ListOnEOS" type="checkbox"> Listar en EOS</label></div>
-<button class="primary">Guardar configuración</button>
-<details><summary>Carpetas de esta instancia</summary><dl><dt>Instalación</dt><dd id="root"></dd><dt>Datos y partida</dt><dd id="data"></dd></dl></details>
-</form>
-<form id="world" class="panel tab" hidden>
-<div class="section-heading"><h2>Reglas del mundo</h2></div>
-<p>Los cambios se aplican en el próximo inicio del servidor o al reiniciarlo si está activo.</p>
-<p id="world-preset" class="world-preset" hidden></p>
-<div id="world-tools" class="world-tools">
-<div class="world-filters">
-<label for="world-search">Buscar ajustes<input id="world-search" type="search" placeholder="Ej. recolección, clan, castillos" autocomplete="off"></label>
-<label for="world-category">Categoría<select id="world-category"><option value="">Todas las categorías</option></select></label>
-</div>
-<div class="world-toolbar">
-<span id="world-count" role="status"></span>
-<div class="actions">
-<button id="world-reset" type="button" disabled>Descartar cambios</button>
-<button id="world-save" class="primary" type="submit" disabled>Guardar reglas</button>
-</div>
-</div>
-</div>
-<p id="world-status" role="status" hidden></p>
-<p id="world-empty" hidden></p>
-<div id="world-groups"></div>
-</form>
-<section id="network" class="panel tab" hidden>
-<div class="section-heading"><h2>Red, NAT y túnel</h2></div>
-<p class="tunnel-note"><strong>Sugerencia externa opcional: Playit.</strong> El gestor no lo descarga, no lo instala, no crea cuentas ni usa su API. Si ya tenés otro cliente de túnel instalado por vos, configurá su ejecutable abajo.</p>
 
-<h3 class="network-subtitle">Cliente de túnel genérico (sólo tu ejecutable local)</h3>
-<p class="tunnel-note">Procesos en primer plano gestionables: el cliente debe mantenerse como proceso hijo del supervisor. Clientes que se desprenden como servicio de Windows o lanzan procesos independientes y cierran no están soportados por este modo. Se ejecuta sin shell, con los argumentos exactos indicados. El túnel arranca tras iniciar el servidor y se cierra al detenerlo, reiniciarlo o caerse el proceso del servidor; si cerrás el panel con el servidor activo, el túnel sigue activo con él.</p>
-<form id="tunnel-form">
-<div class="checks tunnel-checks"><label><input id="tunnel-enabled" type="checkbox"> Iniciar cliente de túnel con el servidor</label></div>
-<label class="tunnel-field">Ejecutable .exe ya instalado
-<div class="folder"><input id="tunnel-exe" type="text" placeholder="C:\Herramientas\MiTunel.exe" spellcheck="false" autocomplete="off"><button id="tunnel-browse" type="button">Examinar…</button></div>
-</label>
-<label class="tunnel-field">Argumentos explícitos (uno por línea, sin comillas)
-<textarea id="tunnel-args" rows="4" spellcheck="false" placeholder="--local-port&#10;{game_port}"></textarea>
-</label>
-<p class="tunnel-note">Marcadores opcionales reemplazados por instancia: <code>{game_port}</code> y <code>{query_port}</code>. Ejemplo conceptual (ajustá a las opciones reales de tu cliente): <code>--local 127.0.0.1:{game_port}</code>.</p>
-<label class="tunnel-field">Endpoint público manual de respaldo (fallback opcional, host:puerto)
-<input id="tunnel-endpoint" type="text" placeholder="ejemplo.tu-dominio.com:25565" spellcheck="false" autocomplete="off">
-</label>
-<p class="tunnel-note">El gestor nunca adivina endpoint desde STUN. Sólo toma como detectado una línea completa de la salida local del cliente con el formato exacto documentado <code>PUBLIC_UDP_ENDPOINT=host:port</code>. Si no aparece, muestra el fallback manual como tal o informa «No detectado».</p>
-<div class="actions"><button type="submit" class="primary" id="tunnel-save">Guardar configuración del túnel</button></div>
-</form>
-<div class="net-block">
-<h3>Estado del túnel</h3>
-<p id="tunnel-state"></p>
-<p><strong>Endpoint:</strong> <span id="tunnel-live-endpoint"></span></p>
-<p class="tunnel-note" id="tunnel-endpoint-note"></p>
-<details><summary>Registro local del cliente de túnel</summary><pre id="tunnel-log"></pre></details>
+<div class="workspace">
+    <section id="welcome" hidden>
+        <div class="welcome-card">
+            <img class="welcome-bg" src="/assets/hero-carmesi.jpg" alt="">
+            <div class="welcome-shade"></div>
+            <div class="welcome-inner">
+                <div class="stage-eyebrow">Gestor de servidores dedicados</div>
+                <h1>Servidores de V Rising</h1>
+                <p class="welcome-lead">Creá una instancia con SteamCMD (incluye BepInEx y el complemento de jugadores) o registrá una instalación existente sin tocar tus partidas.</p>
+                <div class="welcome-acts">
+                    <button id="welcome-new" class="primary" type="button">Crear servidor</button>
+                    <button id="welcome-import" type="button">Importar instalación</button>
+                </div>
+            </div>
+        </div>
+    </section>
+
+    <div id="detail" hidden>
+        <section class="stage" aria-label="Servidor seleccionado">
+            <div class="stage-art"><img id="stage-img" src="/assets/hero-carmesi.jpg" alt=""><div class="stage-tint"></div></div>
+            <div class="stage-top">
+                <span class="stage-status"><span id="status" class="status" role="status"></span></span>
+            </div>
+            <div class="stage-content">
+                <div class="stage-eyebrow" id="stage-eyebrow"></div>
+                <h1 id="name"></h1>
+                <p id="address"></p>
+            </div>
+        </section>
+
+        <div class="ctl">
+            <nav class="tabs" id="tabs" aria-label="Secciones del servidor">
+                <button type="button" data-tab="overview" aria-current="true">Resumen</button>
+                <button type="button" data-tab="players">Jugadores</button>
+                <button type="button" data-tab="general">Configuración</button>
+                <button type="button" data-tab="world">Reglas del mundo</button>
+                <button type="button" data-tab="network">Red y túnel</button>
+                <button type="button" data-tab="logs">Registros</button>
+            </nav>
+            <div class="ctl-actions">
+                <button id="start" data-op="start" class="primary" type="button"><span data-ic="play" aria-hidden="true"></span> Iniciar</button>
+                <button id="stop" data-op="stop" type="button"><span data-ic="square" aria-hidden="true"></span> Detener</button>
+                <button id="restart" data-op="restart" class="icon-btn bordered" type="button" title="Reiniciar servidor" aria-label="Reiniciar servidor"><span data-ic="rotate-cw" aria-hidden="true"></span></button>
+                <div class="menu-wrap">
+                    <button id="menu-more" class="icon-btn bordered menu-more-btn" type="button" aria-haspopup="menu" aria-expanded="false" aria-controls="instance-menu" title="Más acciones de la instancia" aria-label="Más acciones de la instancia">
+                        <svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" aria-hidden="true"><circle cx="5" cy="12" r="1"/><circle cx="12" cy="12" r="1"/><circle cx="19" cy="12" r="1"/></svg>
+                    </button>
+                    <div id="instance-menu" class="menu-pop" role="menu" hidden>
+                        <div class="menu-heading">Operación</div>
+                        <button id="mi-install" type="button" role="menuitem" data-proxy="install">Instalar con SteamCMD</button>
+                        <button id="mi-restart" type="button" role="menuitem" data-proxy="restart">Reiniciar servidor</button>
+                        <div class="menu-sep"></div>
+                        <div class="menu-heading">Respaldos</div>
+                        <button id="mi-backup" type="button" role="menuitem" data-proxy="backup">Crear respaldo</button>
+                        <button id="mi-open-backups" type="button" role="menuitem" data-proxy="open-backups">Abrir carpeta de respaldos</button>
+                        <div class="menu-sep"></div>
+                        <div class="menu-heading">Instancia</div>
+                        <button id="mi-move" type="button" role="menuitem" data-proxy="move-server">Mover instalación…</button>
+                        <button id="mi-delete" type="button" role="menuitem" data-proxy="delete-server" class="danger-item">Eliminar servidor…</button>
+                    </div>
+                </div>
+            </div>
+        </div>
+
+        <div class="live-banners">
+            <p id="notice" class="notice-strip" role="status" hidden></p>
+            <p id="job" class="notice-strip" role="status" hidden></p>
+            <div id="job-live" class="banner" hidden>
+                <strong id="job-live-text"></strong>
+                <div class="bar-indet" aria-hidden="true"><i></i></div>
+            </div>
+        </div>
+
+        <main class="scroll-body" id="screen">
+            <section id="overview" class="tab" aria-label="Resumen del servidor">
+                <div class="split">
+                    <div>
+                        <section class="section-block">
+                            <div class="section-head"><div><h2>Estado y conexión</h2><p id="ov-status-sub">Información de la instancia en tiempo real.</p></div></div>
+                            <div class="banner" id="ov-conn-banner">
+                                <strong class="ov-banner-title" id="ov-conn-title">Servidor</strong>
+                                <p id="ov-conn-text"></p>
+                                <div class="inline-buttons">
+                                    <button id="ov-copy-password" type="button" class="btn-sm" hidden>Copiar contraseña</button>
+                                    <button id="ov-goto-logs" type="button" class="btn-sm btn-quiet" data-jump-tab="logs">Ver registros</button>
+                                </div>
+                            </div>
+                        </section>
+
+                        <section class="section-block">
+                            <div class="section-head"><div><h2>Herramientas de administración</h2><p>Acciones rápidas sobre jugadores y mundo, sin escribir comandos a mano.</p></div></div>
+                            <div class="shortcut-grid">
+                                <button class="shortcut" type="button" data-jump-tab="players">
+                                    <span class="sc-icon"><span data-ic="users" aria-hidden="true"></span></span>
+                                    <span class="sc-text"><strong>Jugadores y permisos</strong><small>Dar objetos, teletransportar, administradores y baneos.</small></span>
+                                </button>
+                                <button class="shortcut" id="ov-teleport-map" type="button">
+                                    <span class="sc-icon"><span data-ic="map-pin" aria-hidden="true"></span></span>
+                                    <span class="sc-text"><strong>Ir a un punto del mapa</strong><small>Teletransportate a un portal seguro de Vardoran.</small></span>
+                                </button>
+                                <button class="shortcut" type="button" data-jump-tab="network">
+                                    <span class="sc-icon"><span data-ic="network" aria-hidden="true"></span></span>
+                                    <span class="sc-text"><strong>Red, NAT y túnel</strong><small>Endpoint público, cliente de túnel y diagnóstico UDP.</small></span>
+                                </button>
+                                <button class="shortcut" type="button" data-jump-tab="world">
+                                    <span class="sc-icon"><span data-ic="sliders-horizontal" aria-hidden="true"></span></span>
+                                    <span class="sc-text"><strong>Reglas del mundo</strong><small>Clanes, recolección, portales, PvP y construcción.</small></span>
+                                </button>
+                            </div>
+                        </section>
+
+                        <section class="section-block info-card">
+                            <div class="section-head"><div><h2>Respaldos</h2><p id="backup-summary">Copia completa de la partida y configuración con el servidor detenido.</p></div></div>
+                            <div class="inline-buttons">
+                                <button id="backup" data-op="backup" type="button">Crear respaldo</button>
+                                <button id="open-backups" type="button" class="btn-quiet">Abrir carpeta de respaldos</button>
+                            </div>
+                        </section>
+
+                        <section class="section-block info-card">
+                            <div class="section-head"><div><h2>Archivos del juego</h2><p id="install-note">Preparación e instalación mediante SteamCMD.</p></div></div>
+                            <div class="inline-buttons">
+                                <button id="install" data-op="install" type="button">Instalar con SteamCMD</button>
+                            </div>
+                        </section>
+
+                        <hr class="section-rule">
+                        <section class="section-block">
+                            <div class="section-head"><h2>Novedades de v0.6.0</h2></div>
+                            <ul class="news-list">
+                                <li>Preparación en segundo plano al crear un servidor: podés guardar la configuración general mientras instala.</li>
+                                <li>Elegí la carpeta base al crear o mover una instalación detenida conservando partida, configuración y respaldos.</li>
+                                <li>Eliminar retira por defecto sólo del gestor y conserva tus archivos; borrar de disco es opcional y explícito.</li>
+                                <li>Diagnóstico UDP y NAT de sólo lectura, integración genérica de túneles y X que oculta el gestor en la bandeja.</li>
+                            </ul>
+                        </section>
+                    </div>
+
+                    <aside class="facts">
+                        <h2>De un vistazo</h2>
+                        <dl>
+                            <div class="fact-row"><dt>Origen</dt><dd id="fact-origin">—</dd></div>
+                            <div class="fact-row"><dt>Puerto de juego</dt><dd class="mono" id="fact-port">—</dd></div>
+                            <div class="fact-row"><dt>Puerto de consulta</dt><dd class="mono" id="fact-query">—</dd></div>
+                            <div class="fact-row"><dt>Máximo de jugadores</dt><dd id="fact-max">—</dd></div>
+                            <div class="fact-row"><dt>Último respaldo</dt><dd id="fact-last-backup">—</dd></div>
+                            <div class="fact-row"><dt>Respaldos guardados</dt><dd id="fact-backup-count">—</dd></div>
+                            <div class="fact-row"><dt>Túnel</dt><dd><button type="button" class="fact-link btn-quiet btn-sm" data-jump-tab="network">Configurar →</button></dd></div>
+                            <div class="fact-row"><dt>Gestor</dt><dd class="mono" id="fact-version">0.6.0</dd></div>
+                        </dl>
+                    </aside>
+                </div>
+            </section>
+
+            <form id="general" class="tab" hidden>
+                <div class="section-head">
+                    <div><h2>Configuración del servidor</h2><p>Se puede guardar con la instancia detenida (incluso durante su preparación) y se aplica en el próximo inicio.</p></div>
+                    <span class="tag crimson" id="general-dirty-tag" hidden>Cambios sin guardar</span>
+                </div>
+                <div class="form-grid">
+                    <label class="field-group"><span class="field-label">Nombre</span><input name="Name" required maxlength="100"></label>
+                    <div class="field-group">
+                        <label for="host-password" class="field-label">Contraseña de acceso</label>
+                        <div class="inline-input">
+                            <input id="host-password" name="Password" type="password" autocomplete="new-password" spellcheck="false">
+                            <button id="password-toggle" type="button" aria-controls="host-password" disabled>Mostrar</button>
+                            <button id="password-copy" class="icon-btn bordered" type="button" aria-label="Copiar contraseña" title="Copiar contraseña" disabled><span data-ic="copy" aria-hidden="true"></span></button>
+                        </div>
+                        <p class="copy-status" id="password-status" role="status" hidden></p>
+                    </div>
+                    <label class="field-group"><span class="field-label">Puerto de juego (UDP)</span><input name="Port" type="number" min="1" max="65535" required></label>
+                    <label class="field-group"><span class="field-label">Puerto de consulta (UDP)</span><input name="QueryPort" type="number" min="1" max="65535" required></label>
+                    <label class="field-group"><span class="field-label">Máximo de jugadores</span><input name="MaxConnectedUsers" type="number" min="1" max="128" required></label>
+                    <label class="field-group"><span class="field-label">Preset</span><select name="GameSettingsPreset"></select></label>
+                </div>
+                <div class="checks">
+                    <label><input name="ListOnSteam" type="checkbox"> Listar en Steam</label>
+                    <label><input name="ListOnEOS" type="checkbox"> Listar en EOS</label>
+                </div>
+
+                <details class="disclosure">
+                    <summary>Carpetas de esta instancia</summary>
+                    <div class="disclosure-body"><dl class="paths"><dt>Instalación</dt><dd id="root"></dd><dt>Datos y partida</dt><dd id="data"></dd></dl></div>
+                </details>
+
+                <section class="danger-zone">
+                    <h3>Instalación y eliminación</h3>
+                    <p class="tunnel-note">Mover traslada una instancia detenida y conserva ID, partida y configuración. Eliminar por defecto sólo la retira del gestor y mantiene tus archivos.</p>
+                    <div class="inline-buttons">
+                        <button id="move-server" type="button">Mover instalación…</button>
+                        <button id="delete-server" class="btn-outline-danger" type="button">Eliminar servidor…</button>
+                    </div>
+                </section>
+
+                <div class="form-save-bar">
+                    <span class="save-bar-label" id="general-dirty-label">Sin cambios pendientes</span>
+                    <button class="primary" id="general-save-btn" type="submit">Guardar configuración</button>
+                </div>
+            </form>
+
+            <form id="world" class="tab" hidden>
+                <div class="world-intro">
+                    <div class="section-head">
+                        <div><h2>Reglas del mundo</h2><p>Los cambios se aplican en el próximo inicio del servidor o al reiniciarlo si está activo.</p></div>
+                    </div>
+                    <p id="world-preset" class="banner" hidden></p>
+                </div>
+                <div id="world-tools" class="world-tools">
+                    <div class="world-tools-inner">
+                        <div class="world-filters">
+                            <label class="sr-only" for="world-search">Buscar ajustes</label>
+                            <div class="search"><span data-ic="search" aria-hidden="true"></span><input id="world-search" type="search" placeholder="Buscar: recolección, clan, castillos…" autocomplete="off"></div>
+                            <label class="sr-only" for="world-category">Categoría</label>
+                            <select id="world-category"><option value="">Todas las categorías</option></select>
+                        </div>
+                        <div class="world-toolbar">
+                            <span id="world-count" role="status"></span>
+                            <div class="actions">
+                                <button id="world-reset" type="button" disabled>Descartar cambios</button>
+                                <button id="world-save" class="primary world-save-btn" type="submit" disabled>Guardar reglas</button>
+                            </div>
+                        </div>
+                    </div>
+                </div>
+                <div class="world-inner">
+                    <p id="world-status" role="status" hidden></p>
+                    <p id="world-empty" hidden></p>
+                    <div id="world-groups"></div>
+                </div>
+            </form>
+
+            <section id="network" class="tab" hidden>
+                <div class="section-head"><div><h2>Red, NAT y túnel</h2><p>Acceso para tus jugadores y diagnóstico de sólo lectura sin modificar firewall ni router.</p></div></div>
+                <div class="net-cards">
+                    <div class="net-card"><div class="net-card-label">Estado del túnel</div><div class="net-card-value" id="tunnel-state">Cargando…</div><div class="net-card-sub">Supervisado junto con la instancia.</div></div>
+                    <div class="net-card"><div class="net-card-label">Endpoint público</div><div class="net-card-value mono" id="tunnel-live-endpoint"></div><p class="net-card-sub" id="tunnel-endpoint-note"></p></div>
+                    <div class="net-card"><div class="net-card-label">Sugerencia externa</div><div class="net-card-value">Playit (opcional)</div><div class="net-card-sub">El gestor no lo descarga, instala ni integra por API; usá cualquier cliente compatible.</div></div>
+                </div>
+
+                <div class="split">
+                    <div>
+                        <h3 class="network-subtitle">Cliente de túnel (tu ejecutable local)</h3>
+                        <p class="tunnel-note">Procesos en primer plano gestionables como proceso hijo directo, sin shell. Si el túnel está activo y cambiás estos ajustes, se aplican al reiniciar.</p>
+                        <form id="tunnel-form">
+                            <div class="checks tunnel-checks"><label><input id="tunnel-enabled" type="checkbox"> Iniciar cliente de túnel con el servidor</label></div>
+                            <label class="tunnel-field">Ejecutable .exe ya instalado
+                                <div class="folder"><input id="tunnel-exe" type="text" placeholder="C:\Herramientas\MiTunel.exe" spellcheck="false" autocomplete="off"><button id="tunnel-browse" type="button">Examinar…</button></div>
+                            </label>
+                            <label class="tunnel-field">Argumentos explícitos (uno por línea, sin comillas)
+                                <textarea id="tunnel-args" rows="4" spellcheck="false" placeholder="--local-port&#10;{game_port}"></textarea>
+                            </label>
+                            <p class="tunnel-note">Marcadores por instancia: <code>{game_port}</code> y <code>{query_port}</code>.</p>
+                            <label class="tunnel-field">Endpoint público manual de respaldo (opcional, host:puerto)
+                                <input id="tunnel-endpoint" type="text" placeholder="ejemplo.tu-dominio.com:25565" spellcheck="false" autocomplete="off">
+                            </label>
+                            <div class="actions mt-14"><button type="submit" class="primary" id="tunnel-save">Guardar configuración del túnel</button></div>
+                        </form>
+                        <details class="disclosure">
+                            <summary>Cómo funciona la supervisión y detección del endpoint</summary>
+                            <div class="disclosure-body">
+                                <p>El cliente debe permanecer como proceso hijo directo: clientes que se desprenden como servicio de Windows o lanzan procesos independientes no son compatibles con este modo. El túnel arranca tras iniciar el servidor y se apaga al detenerlo, reiniciarlo o caerse el servidor; si cerrás el panel con el servidor activo, sigue vivo.</p>
+                                <p class="tunnel-note">El gestor nunca adivina endpoint desde STUN. Sólo toma como detectado una línea completa de la salida local <code>PUBLIC_UDP_ENDPOINT=host:port</code>. Si no aparece, muestra el fallback manual como tal o informa «No detectado».</p>
+                            </div>
+                        </details>
+                        <details class="disclosure">
+                            <summary>Registro local del cliente de túnel</summary>
+                            <div class="disclosure-body"><pre id="tunnel-log"></pre></div>
+                        </details>
+                    </div>
+
+                    <div>
+                        <h3 class="network-subtitle">Diagnóstico UDP (sólo lectura)</h3>
+                        <p class="tunnel-note">Consulta STUN únicamente al pulsar Diagnosticar. La comparación con la IP WAN del router es manual. Un bind local, STUN o una prueba en tu LAN nunca prueban acceso público.</p>
+                        <form id="network-form">
+                            <label>IPv4 WAN del router (opcional, manual)<input id="wan-ip" type="text" inputmode="decimal" placeholder="Ej. 100.64.12.3" spellcheck="false" autocomplete="off"></label>
+                            <button type="submit" class="primary" id="network-run">Diagnosticar ahora</button>
+                        </form>
+                        <p id="network-status" class="copy-status" role="status" hidden></p>
+                        <div id="network-results" hidden>
+                            <div class="net-block"><h3>STUN IPv4 observado</h3><p id="net-stun-text"></p><p id="net-stun-note"></p></div>
+                            <div class="net-block"><h3>Posible CGNAT / NAT</h3><p id="net-nat-text"></p><p id="net-wan-note"></p></div>
+                            <div class="net-block"><h3>Verificaciones locales</h3><p id="net-local-game"></p><p id="net-local-query"></p><p id="net-local-note"></p></div>
+                            <div class="net-block"><h3>Endpoint del túnel</h3><p id="net-endpoint-text"></p><p id="net-endpoint-ips"></p></div>
+                            <div class="net-block"><h3>Accesibilidad desde Internet</h3><p id="net-ext-summary"></p><p id="net-ext-game"></p><p id="net-ext-query"></p><div class="inline-input mt-8"><code id="net-a2s-cmd"></code><button id="net-a2s-copy" type="button">Copiar</button></div><p id="net-a2s-note"></p></div>
+                        </div>
+                    </div>
+                </div>
+            </section>
+
+            <section id="players" class="tab" hidden>
+                <div class="section-head">
+                    <div><h2>Jugadores</h2><p>Estados del registro y listas de acceso; Dar objetos y Teletransportar usan el complemento local.</p></div>
+                    <div class="actions">
+                        <button id="teleport-self" type="button" aria-haspopup="dialog">Ir a un punto del mapa</button>
+                        <button id="players-refresh" type="button">Actualizar</button>
+                    </div>
+                </div>
+                <div class="world-filters player-filters">
+                    <label class="sr-only" for="players-search">Buscar jugadores</label>
+                    <div class="search"><span data-ic="search" aria-hidden="true"></span><input id="players-search" type="search" placeholder="Nombre o SteamID64" autocomplete="off"></div>
+                    <label class="sr-only" for="players-filter">Filtrar por</label>
+                    <select id="players-filter"><option value="">Todos</option><option value="online">Conectados</option><option value="offline">Desconectados</option><option value="admin">Administradores</option><option value="banned">Baneados</option></select>
+                </div>
+                <p id="players-count" role="status"></p>
+                <p id="players-source"></p>
+                <p id="players-status" class="banner" role="status" hidden></p>
+                <ul id="players-list" class="players-list" aria-label="Jugadores detectados"></ul>
+                <p id="players-empty" class="banner" hidden></p>
+                <form id="player-manual">
+                    <h3>Gestionar por SteamID64</h3>
+                    <p class="tunnel-note">Podés actuar sobre un jugador aunque todavía no aparezca en la lista.</p>
+                    <div class="form-grid mt-10">
+                        <label class="field-group"><span class="field-label">SteamID64</span><input name="steamId" inputmode="numeric" pattern="[0-9]{17}" maxlength="17" placeholder="17 dígitos" autocomplete="off" required></label>
+                        <label class="field-group"><span class="field-label">Acción</span><select name="operation"><option value="ban">Banear</option><option value="unban">Quitar baneo</option><option value="grant">Dar admin</option><option value="revoke">Quitar admin</option></select></label>
+                    </div>
+                    <div class="actions mt-12"><button type="submit" id="player-manual-submit" disabled>Continuar</button></div>
+                </form>
+            </section>
+
+            <section id="logs" class="tab" hidden>
+                <div class="section-head">
+                    <div><h2>Registros</h2><p>Tramo más reciente del log del servidor o de SteamCMD.</p></div>
+                    <div class="actions">
+                        <label class="sr-only" for="log-type">Tipo de registro</label>
+                        <select id="log-type"><option value="log">Servidor</option><option value="steam-log">SteamCMD</option></select>
+                        <button id="refresh-log" type="button">Actualizar</button>
+                    </div>
+                </div>
+                <pre id="log"></pre>
+            </section>
+        </main>
+    </div>
+</div>
 </div>
 
-<h3 class="network-subtitle">Diagnóstico UDP de sólo lectura (bajo pedido)</h3>
-<p class="tunnel-note">Consulta STUN únicamente cuando pulsás Diagnosticar. La comparación con la IP WAN del router es manual (la IP que ingreses acá); no se consulta ni se modifica configuración del router ni del firewall. STUN mide el puerto mapeado de un socket efímero de consulta, no el puerto de juego.</p>
-<form id="network-form" class="tunnel-inline-form">
-<label>IPv4 WAN del router (opcional, manual)<input id="wan-ip" type="text" inputmode="decimal" placeholder="Ej. 100.64.12.3" spellcheck="false" autocomplete="off"></label>
-<button type="submit" class="primary" id="network-run">Diagnosticar ahora (STUN + puertos)</button>
-</form>
-<p id="network-status" role="status" hidden></p>
-<div id="network-results" hidden>
-<div class="net-block"><h3>STUN IPv4 observado</h3><p id="net-stun-text"></p><p class="tunnel-note" id="net-stun-note"></p></div>
-<div class="net-block"><h3>Posible CGNAT / NAT</h3><p id="net-nat-text"></p><p class="tunnel-note" id="net-wan-note"></p></div>
-<div class="net-block"><h3>Verificaciones locales (no prueban acceso público)</h3><p id="net-local-game"></p><p id="net-local-query"></p><p class="tunnel-note" id="net-local-note"></p></div>
-<div class="net-block"><h3>Endpoint del túnel</h3><p id="net-endpoint-text"></p><p class="tunnel-note" id="net-endpoint-ips"></p></div>
-<div class="net-block"><h3>Accesibilidad desde Internet</h3><p id="net-ext-summary"></p><p id="net-ext-game"></p><p id="net-ext-query"></p><div class="inline-controls"><code id="net-a2s-cmd"></code><button id="net-a2s-copy" type="button">Copiar</button></div><p class="tunnel-note" id="net-a2s-note"></p></div>
-</div>
-</section>
-<section id="players" class="panel tab" hidden>
-<div class="summary-title"><div><h2>Jugadores</h2></div><div class="actions">
-<button id="teleport-self" type="button" aria-haspopup="dialog">Ir a un punto del mapa</button>
-<button id="players-refresh" type="button">Actualizar</button>
-</div></div>
-<div class="world-filters player-filters">
-<label>Buscar jugadores<input id="players-search" type="search" placeholder="Nombre o SteamID64" autocomplete="off"></label>
-<label>Filtrar por<select id="players-filter"><option value="">Todos</option><option value="online">Conectados</option><option value="offline">Desconectados</option><option value="admin">Administradores</option><option value="banned">Baneados</option></select></label>
-</div>
-<p id="players-count" role="status"></p>
-<p id="players-source"></p>
-<p id="players-status" role="status" hidden></p>
-<ul id="players-list" class="players-list" aria-label="Jugadores detectados"></ul>
-<p id="players-empty" hidden></p>
-<form id="player-manual">
-<h3>Gestionar por SteamID64</h3>
-<p>Podés actuar sobre un jugador aunque todavía no aparezca en la lista.</p>
-<div class="world-filters player-filters">
-<label>SteamID64<input name="steamId" inputmode="numeric" pattern="[0-9]{17}" maxlength="17" placeholder="17 dígitos" autocomplete="off" required></label>
-<label>Acción<select name="operation"><option value="ban">Banear</option><option value="unban">Quitar baneo</option><option value="grant">Dar admin</option><option value="revoke">Quitar admin</option></select></label>
-</div>
-<button type="submit" id="player-manual-submit" disabled>Continuar</button>
-</form>
-</section>
-<section id="logs" class="panel tab" hidden>
-<div class="summary-title"><div><h2>Registros</h2></div><div class="actions"><select id="log-type" aria-label="Tipo de registro"><option value="log">Servidor</option><option value="steam-log">SteamCMD</option></select><button id="refresh-log">Actualizar</button></div></div>
-<pre id="log"></pre>
-</section>
-</section>
-</main></div>
-<dialog id="dialog"><form id="server-form"><h2 id="dialog-title"></h2>
-<label id="create-field">Nombre del servidor<input name="name" maxlength="100"></label>
-<div id="base-folder-field">
-<label for="create-base-folder">Carpeta base de instalación (opcional)</label>
-<div class="folder"><input id="create-base-folder" name="baseFolder" placeholder="Predeterminada (carpeta servers del gestor)" spellcheck="false" autocomplete="off"><button type="button" data-folder="baseFolder" aria-label="Elegir carpeta base de instalación">Examinar…</button></div>
-<p class="tunnel-note" id="create-base-hint">Se crea una subcarpeta propia server-{id} dentro de la carpeta elegida (con el ID que asigna el gestor). Si la dejás vacía se usa la carpeta predeterminada del gestor.</p>
-</div>
-<div id="import-fields">
-<label for="server-root">Carpeta con VRisingServer.exe</label>
-<div class="folder"><input id="server-root" name="root" placeholder="C:\Servidores\Mi servidor"><button type="button" data-folder="root" aria-label="Elegir carpeta de instalación">Examinar…</button></div>
-<label for="server-data">Carpeta de datos existente</label>
-<div class="folder"><input id="server-data" name="data" placeholder="save-data de la instalación"><button type="button" data-folder="data" aria-label="Elegir carpeta de datos">Examinar…</button></div>
-</div>
-<p id="dialog-error" role="alert" hidden></p>
-<div class="actions"><button type="button" id="cancel">Cancelar</button><button class="primary" type="submit">Guardar servidor</button></div></form></dialog>
+<dialog id="dialog">
+    <form id="server-form">
+        <div class="dlg-head"><h2 id="dialog-title"></h2></div>
+        <div class="dlg-body">
+            <label id="create-field" class="field-group"><span class="field-label">Nombre del servidor</span><input name="name" maxlength="100"></label>
+            <div id="base-folder-field">
+                <label for="create-base-folder" class="field-label">Carpeta base de instalación (opcional)</label>
+                <div class="folder"><input id="create-base-folder" name="baseFolder" placeholder="Predeterminada (carpeta servers del gestor)" spellcheck="false" autocomplete="off"><button type="button" data-folder="baseFolder">Examinar…</button></div>
+                <p class="tunnel-note" id="create-base-hint"></p>
+            </div>
+            <div id="import-fields">
+                <label for="server-root" class="field-label">Carpeta con VRisingServer.exe</label>
+                <div class="folder"><input id="server-root" name="root" placeholder="C:\Servidores\Mi servidor"><button type="button" data-folder="root">Examinar…</button></div>
+                <label for="server-data" class="field-label mt-10">Carpeta de datos existente</label>
+                <div class="folder"><input id="server-data" name="data" placeholder="save-data de la instalación"><button type="button" data-folder="data">Examinar…</button></div>
+            </div>
+            <p id="dialog-error" role="alert" hidden></p>
+        </div>
+        <div class="dlg-foot actions"><button type="button" id="cancel">Cancelar</button><button class="primary" type="submit">Guardar servidor</button></div>
+    </form>
+</dialog>
+
 <dialog id="update-dialog">
-<h2>Actualizaciones</h2>
-<p class="update-source">Canal oficial · TheVahlok</p>
-<p id="update-current"></p>
-<p id="update-status" role="status"></p>
-<progress id="updates-progress" aria-label="Progreso de la actualización" hidden></progress>
-<div class="actions">
-<button id="updates-close" type="button">Cerrar</button>
-<button id="updates-check" type="button">Buscar actualización</button>
-<button id="updates-install" class="primary" type="button" hidden>Instalar actualización</button>
-</div>
+    <div class="dlg-head"><div><h2>Actualizaciones</h2><p class="update-source">Canal oficial · TheVahlok</p></div></div>
+    <div class="dlg-body">
+        <p id="update-current" class="target-strong"></p>
+        <p id="update-status" role="status" class="banner">Consultando…</p>
+        <progress id="updates-progress" aria-label="Progreso de la actualización" hidden></progress>
+        <details class="disclosure">
+            <summary>Licencias de tipografías e iconos incluidos</summary>
+            <pre class="licenses-pre" id="licenses-text">Abrí esta sección para cargar las licencias…</pre>
+        </details>
+    </div>
+    <div class="dlg-foot actions">
+        <button id="updates-close" type="button">Cerrar</button>
+        <button id="updates-check" type="button">Buscar actualización</button>
+        <button id="updates-install" class="primary" type="button" hidden>Instalar actualización</button>
+    </div>
 </dialog>
+
 <dialog id="delete-dialog" aria-labelledby="delete-title">
-<form id="delete-form">
-<h2 id="delete-title">Eliminar servidor</h2>
-<p id="delete-target"></p>
-<p id="delete-impact"></p>
-<label id="delete-files-row" class="delete-files-row" hidden><input id="delete-files" type="checkbox"> Borrar también la instalación y la partida guardadas en disco</label>
-<p id="delete-paths"></p>
-<p class="delete-backups-note">Los respaldos creados desde el gestor están fuera de la instalación y se conservan en todos los casos.</p>
-<progress id="delete-progress" aria-label="Eliminando servidor" hidden></progress>
-<p id="delete-status" role="status" hidden></p>
-<p id="delete-error" role="alert" hidden></p>
-<div class="actions"><button type="button" id="delete-cancel" autofocus>Cancelar</button><button type="submit" id="delete-confirm" class="danger-button">Eliminar servidor</button></div>
-</form>
+    <form id="delete-form">
+        <div class="dlg-head"><h2 id="delete-title">Eliminar servidor</h2></div>
+        <div class="dlg-body">
+            <p id="delete-target" class="target-strong"></p>
+            <p id="delete-impact" class="impact-text"></p>
+            <label id="delete-files-row" class="check-row" hidden><input id="delete-files" type="checkbox"><span>Borrar también la instalación y la partida guardadas en disco</span></label>
+            <p id="delete-paths" class="mono"></p>
+            <p class="tunnel-note">Los respaldos creados desde el gestor están fuera de la instalación y se conservan en todos los casos.</p>
+            <progress id="delete-progress" aria-label="Eliminando servidor" hidden></progress>
+            <p id="delete-status" class="copy-status" role="status" hidden></p>
+            <p id="delete-error" class="copy-status" role="alert" hidden></p>
+        </div>
+        <div class="dlg-foot actions"><button type="button" id="delete-cancel" autofocus>Cancelar</button><button type="submit" id="delete-confirm" class="danger-button">Eliminar servidor</button></div>
+    </form>
 </dialog>
+
 <dialog id="move-dialog" aria-labelledby="move-title">
-<form id="move-form">
-<h2 id="move-title">Mover instalación</h2>
-<p class="tunnel-note">Ubicación actual de la instalación:</p>
-<p id="move-origin" class="move-path"></p>
-<p class="tunnel-note" id="move-origin-data"></p>
-<label for="move-base" class="move-label">Carpeta base de destino (se crea dentro una subcarpeta propia de esta instancia)</label>
-<div class="folder"><input id="move-base" type="text" placeholder="C:\OtraUbicación\Servidores" required spellcheck="false" autocomplete="off"><button type="button" id="move-browse">Examinar…</button></div>
-<p class="tunnel-note" id="move-preview"></p>
-<p id="move-impact" class="move-impact"></p>
-<label class="delete-files-row" id="move-confirm-row"><input id="move-confirm-check" type="checkbox"> Confirmo mover la instalación desde la ubicación actual a la nueva carpeta</label>
-<progress id="move-progress" aria-label="Moviendo instalación" hidden></progress>
-<p id="move-status" role="status" hidden></p>
-<p id="move-error" role="alert" hidden></p>
-<div class="actions"><button type="button" id="move-cancel" autofocus>Cancelar</button><button type="submit" id="move-confirm" class="primary" disabled>Mover instalación</button></div>
-</form>
+    <form id="move-form">
+        <div class="dlg-head"><h2 id="move-title">Mover instalación</h2></div>
+        <div class="dlg-body">
+            <p class="tunnel-note">Ubicación actual de la instalación:</p>
+            <p id="move-origin" class="move-path"></p>
+            <p id="move-origin-data"></p>
+            <div class="field-group">
+                <label for="move-base" class="field-label">Carpeta base de destino (se crea dentro una subcarpeta propia)</label>
+                <div class="folder"><input id="move-base" type="text" placeholder="C:\OtraUbicación\Servidores" required spellcheck="false" autocomplete="off"><button type="button" id="move-browse">Examinar…</button></div>
+            </div>
+            <p id="move-preview"></p>
+            <p id="move-impact" class="impact-text neutral"></p>
+            <label class="check-row" id="move-confirm-row"><input id="move-confirm-check" type="checkbox"><span>Confirmo mover la instalación desde la ubicación actual a la nueva carpeta</span></label>
+            <progress id="move-progress" aria-label="Moviendo instalación" hidden></progress>
+            <p id="move-status" class="copy-status" role="status" hidden></p>
+            <p id="move-error" class="copy-status" role="alert" hidden></p>
+        </div>
+        <div class="dlg-foot actions"><button type="button" id="move-cancel" autofocus>Cancelar</button><button type="submit" id="move-confirm" class="primary" disabled>Mover instalación</button></div>
+    </form>
 </dialog>
+
 <dialog id="player-dialog" aria-labelledby="player-dialog-title" aria-describedby="player-dialog-description">
-<form id="player-confirm-form">
-<h2 id="player-dialog-title"></h2>
-<p id="player-dialog-target"></p>
-<p id="player-dialog-description"></p>
-<div class="actions"><button type="button" id="player-cancel" autofocus>Cancelar</button><button class="primary" type="submit" id="player-confirm"></button></div>
-</form>
+    <form id="player-confirm-form">
+        <div class="dlg-head"><h2 id="player-dialog-title"></h2></div>
+        <div class="dlg-body">
+            <p id="player-dialog-target" class="target-strong"></p>
+            <p id="player-dialog-description" class="impact-text neutral"></p>
+        </div>
+        <div class="dlg-foot actions"><button type="button" id="player-cancel" autofocus>Cancelar</button><button class="primary" type="submit" id="player-confirm"></button></div>
+    </form>
 </dialog>
-<dialog id="teleport-dialog" aria-labelledby="teleport-title">
-<form id="teleport-form">
-<h2 id="teleport-title">Teletransportes</h2>
-<p id="teleport-setup-text" role="status" hidden></p>
-<fieldset id="teleport-fields">
-<div id="teleport-modes" role="group" aria-label="Tipo de teletransporte"></div>
-<label id="teleport-self-field" hidden>Tu personaje<select id="teleport-character"></select></label>
-<label id="teleport-destination-field" hidden>Jugador de destino<select id="teleport-destination"></select></label>
-<section id="teleport-map-field" aria-label="Destino en Vardoran" hidden>
-<div class="teleport-map-head"><strong>Vardoran</strong><span>Norte ↑</span></div>
-<canvas id="teleport-map" width="720" height="535" tabindex="0" aria-label="Mapa esquemático de Vardoran. Usá las flechas para elegir un punto." aria-describedby="teleport-point"></canvas>
-<div class="teleport-map-controls">
-<label>Referencia del mapa<select id="teleport-map-location"></select></label>
-<p id="teleport-point" role="status">Elegí un punto en el mapa.</p>
-</div>
-</section>
-</fieldset>
-<p class="copy-status" id="teleport-status" role="status" hidden></p>
-<div class="actions">
-<button id="teleport-close" type="button">Cerrar</button>
-<button id="teleport-restart-confirm" class="primary" type="button" hidden>Reiniciar servidor</button>
-<button id="teleport-send" class="primary" type="submit" disabled>Teletransportar</button>
-</div>
-</form>
+
+<dialog id="teleport-dialog" class="wide" aria-labelledby="teleport-title">
+    <form id="teleport-form">
+        <div class="dlg-head"><h2 id="teleport-title">Teletransportes</h2></div>
+        <div class="dlg-body">
+            <p id="teleport-setup-text" role="status" hidden></p>
+            <fieldset id="teleport-fields">
+                <div id="teleport-modes" role="group" aria-label="Tipo de teletransporte"></div>
+                <label id="teleport-self-field" hidden>Tu personaje<select id="teleport-character"></select></label>
+                <label id="teleport-destination-field" hidden>Jugador de destino<select id="teleport-destination"></select></label>
+                <section id="teleport-map-field" aria-label="Destino en Vardoran" hidden>
+                    <div class="teleport-map-head"><strong>Vardoran</strong><span>Norte ↑</span></div>
+                    <canvas id="teleport-map" width="720" height="535" tabindex="0" aria-label="Mapa esquemático de Vardoran. Usá las flechas para elegir un punto." aria-describedby="teleport-point"></canvas>
+                    <div class="teleport-map-controls">
+                        <label>Referencia del mapa<select id="teleport-map-location"></select></label>
+                        <p id="teleport-point" role="status">Elegí un punto en el mapa.</p>
+                    </div>
+                </section>
+            </fieldset>
+            <p class="copy-status" id="teleport-status" role="status" hidden></p>
+        </div>
+        <div class="dlg-foot actions">
+            <button id="teleport-close" type="button">Cerrar</button>
+            <button id="teleport-restart-confirm" class="primary" type="button" hidden>Reiniciar servidor</button>
+            <button id="teleport-send" class="primary" type="submit" disabled>Teletransportar</button>
+        </div>
+    </form>
 </dialog>
-<dialog id="item-dialog" aria-labelledby="item-title">
-<form id="item-form">
-<h2 id="item-title">Dar objetos</h2>
-<p id="item-recipient"></p>
-<div id="item-setup" hidden>
-<p id="item-setup-text" role="status"></p>
-</div>
-<fieldset id="item-fields">
-<label>Buscar objetos<input id="item-search" type="search" placeholder="Ej. esencia de sangre" autocomplete="off" maxlength="100" autofocus></label>
-<p id="item-count" role="status"></p>
-<ul id="item-list" aria-label="Objetos disponibles"></ul>
-<button id="item-more" type="button" hidden>Ver más objetos</button>
-<div id="item-selection">
-<p id="item-selected"></p>
-<label>Cantidad<input id="item-amount" type="number" value="1" min="1" max="1000" step="1" required></label>
-</div>
-</fieldset>
-<p class="copy-status" id="item-status" role="status" hidden></p>
-<div class="actions">
-<button id="item-close" type="button">Cerrar</button>
-<button id="item-restart-confirm" class="primary" type="button" hidden>Reiniciar servidor</button>
-<button id="item-give" class="primary" type="submit" disabled>Dar objeto</button>
-</div>
-</form>
+
+<dialog id="item-dialog" class="wide" aria-labelledby="item-title">
+    <form id="item-form">
+        <div class="dlg-head"><h2 id="item-title">Dar objetos</h2></div>
+        <div class="dlg-body">
+            <p id="item-recipient" class="target-strong"></p>
+            <p id="item-setup-text" role="status" hidden></p>
+            <fieldset id="item-fields">
+                <label>Buscar objetos<input id="item-search" type="search" placeholder="Ej. esencia de sangre" autocomplete="off" maxlength="100" autofocus></label>
+                <p id="item-count" role="status"></p>
+                <ul id="item-list" aria-label="Objetos disponibles"></ul>
+                <button id="item-more" type="button" hidden>Ver más objetos</button>
+                <div id="item-selection">
+                    <p id="item-selected"></p>
+                    <label>Cantidad<input id="item-amount" type="number" value="1" min="1" max="1000" step="1" required></label>
+                </div>
+            </fieldset>
+            <p class="copy-status" id="item-status" role="status" hidden></p>
+        </div>
+        <div class="dlg-foot actions">
+            <button id="item-close" type="button">Cerrar</button>
+            <button id="item-restart-confirm" class="primary" type="button" hidden>Reiniciar servidor</button>
+            <button id="item-give" class="primary" type="submit" disabled>Dar objeto</button>
+        </div>
+    </form>
 </dialog>
-</body></html>
+
+<div class="win-edge n" data-resize="North" aria-hidden="true"></div>
+<div class="win-edge s" data-resize="South" aria-hidden="true"></div>
+<div class="win-edge w" data-resize="West" aria-hidden="true"></div>
+<div class="win-edge e" data-resize="East" aria-hidden="true"></div>
+<div class="win-edge nw" data-resize="NorthWest" aria-hidden="true"></div>
+<div class="win-edge ne" data-resize="NorthEast" aria-hidden="true"></div>
+<div class="win-edge sw" data-resize="SouthWest" aria-hidden="true"></div>
+<div class="win-edge se" data-resize="SouthEast" aria-hidden="true"></div>
+</body>
+</html>

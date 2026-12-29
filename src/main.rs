@@ -29,7 +29,7 @@ use tao::{
     event::{Event, WindowEvent},
     event_loop::{ControlFlow, EventLoopBuilder},
     platform::windows::{IconExtWindows, WindowBuilderExtWindows, WindowExtWindows},
-    window::{Icon, Theme, WindowBuilder},
+    window::{Icon, ResizeDirection, Theme, WindowBuilder},
 };
 use windows_sys::Win32::{
     Foundation::{CloseHandle, ERROR_ALREADY_EXISTS, GetLastError, HANDLE},
@@ -89,6 +89,8 @@ enum UiEvent {
     TrayOpen,
     TrayExit,
     TrayIconFailed,
+    WinControl(u64, String),
+    WinResize(u64, ResizeDirection),
 }
 
 struct InstanceLock(HANDLE);
@@ -250,9 +252,10 @@ fn run(home: PathBuf, isolated: bool, startup: update_install::Startup) -> Resul
         .with_title(TITLE)
         .with_window_icon(Icon::from_resource(APP_ICON, Some(PhysicalSize::new(16, 16))).ok())
         .with_taskbar_icon(Icon::from_resource(APP_ICON, None).ok())
+        .with_decorations(false)
         .with_visible(false)
-        .with_inner_size(LogicalSize::new(1190.0, 790.0))
-        .with_min_inner_size(LogicalSize::new(650.0, 520.0))
+        .with_inner_size(LogicalSize::new(1240.0, 800.0))
+        .with_min_inner_size(LogicalSize::new(720.0, 560.0))
         .with_theme(Some(Theme::Dark))
         .build(&event_loop)?;
     let mut context = WebContext::new(Some(home.join("WebView2")));
@@ -263,10 +266,10 @@ fn run(home: PathBuf, isolated: bool, startup: update_install::Startup) -> Resul
     let update_state = Arc::clone(&available);
     let mut installing = false;
     let install_proxy = event_loop.create_proxy();
-    let webview = WebViewBuilder::new_with_web_context(&mut context)
+    let webview_builder = WebViewBuilder::new_with_web_context(&mut context)
         .with_url("vrmanager://localhost/")
-        .with_background_color((20, 15, 19, 255))
-        .with_devtools(false)
+        .with_background_color((18, 9, 16, 255))
+        .with_devtools(cfg!(debug_assertions))
         .with_default_context_menus(false)
         .with_browser_accelerator_keys(false)
         .with_navigation_handler(|url| {
@@ -292,6 +295,43 @@ fn run(home: PathBuf, isolated: bool, startup: update_install::Startup) -> Resul
             }
             if call.path == "updates/install" {
                 let _ = request_proxy.send_event(UiEvent::InstallUpdate(call.id));
+                return;
+            }
+            if matches!(
+                call.path.as_str(),
+                "window/minimize" | "window/toggle-max" | "window/close" | "window/drag" | "window/state"
+            ) {
+                let _ = request_proxy.send_event(UiEvent::WinControl(call.id, call.path));
+                return;
+            }
+            if call.path == "window/resize" {
+                let direction = match call
+                    .data
+                    .as_ref()
+                    .and_then(|data| data.get("dir"))
+                    .and_then(|value| value.as_str())
+                {
+                    Some("East") => Some(ResizeDirection::East),
+                    Some("North") => Some(ResizeDirection::North),
+                    Some("NorthEast") => Some(ResizeDirection::NorthEast),
+                    Some("NorthWest") => Some(ResizeDirection::NorthWest),
+                    Some("South") => Some(ResizeDirection::South),
+                    Some("SouthEast") => Some(ResizeDirection::SouthEast),
+                    Some("SouthWest") => Some(ResizeDirection::SouthWest),
+                    Some("West") => Some(ResizeDirection::West),
+                    _ => None,
+                };
+                match direction {
+                    Some(dir) => {
+                        let _ = request_proxy.send_event(UiEvent::WinResize(call.id, dir));
+                    }
+                    None => {
+                        let _ = request_proxy.send_event(UiEvent::Answer(Answer::new(
+                            call.id,
+                            Err(io::Error::other("Dirección de redimensión inválida.").into()),
+                        )));
+                    }
+                }
                 return;
             }
             let startup = startup.clone();
@@ -334,8 +374,9 @@ fn run(home: PathBuf, isolated: bool, startup: update_install::Startup) -> Resul
                 );
                 let _ = proxy.send_event(UiEvent::Answer(answer));
             });
-        })
-        .build(&window)?;
+        });
+
+    let webview = with_debug_browser_args(webview_builder).build(&window)?;
     window.set_visible(true);
     event_loop.run(move |event, _, control_flow| {
         let _ = &lock;
@@ -346,30 +387,7 @@ fn run(home: PathBuf, isolated: bool, startup: update_install::Startup) -> Resul
                 event: WindowEvent::CloseRequested,
                 ..
             } => {
-                if tray.as_ref().is_some_and(|icon| icon.ensure_icon()) {
-                    // Closing (X / Alt+F4) hides the panel; jobs and servers keep running.
-                    if !tray::hide_window(window.hwnd() as _) {
-                        message(
-                            window.hwnd() as _,
-                            "No se pudo ocultar el panel en el área de notificación de Windows.",
-                            MB_ICONINFORMATION,
-                        );
-                    }
-                } else if installing
-                    || state.lock().is_ok_and(|manager| !manager.jobs.is_empty())
-                {
-                    // No tray return path: keep the original guarded-close behavior.
-                    message(
-                        window.hwnd() as _,
-                        "Hay una operación en curso. Esperá a que termine para cerrar el panel.",
-                        MB_ICONINFORMATION,
-                    );
-                } else {
-                    if let Some(icon) = &tray {
-                        icon.remove();
-                    }
-                    *control_flow = ControlFlow::Exit;
-                }
+                request_close(&window, &tray, installing, &state, control_flow);
             }
             Event::UserEvent(UiEvent::TrayOpen) => {
                 restore_panel(&window);
@@ -398,6 +416,34 @@ fn run(home: PathBuf, isolated: bool, startup: update_install::Startup) -> Resul
                         MB_ICONINFORMATION,
                     );
                 }
+            }
+            Event::UserEvent(UiEvent::WinControl(id, action)) => {
+                match action.as_str() {
+                    "window/minimize" => window.set_minimized(true),
+                    "window/toggle-max" => {
+                        let next = !window.is_maximized();
+                        window.set_maximized(next);
+                    }
+                    "window/drag" => {
+                        let _ = window.drag_window();
+                    }
+                    "window/close" => {
+                        request_close(&window, &tray, installing, &state, control_flow);
+                    }
+                    _ => {}
+                }
+                if !matches!(*control_flow, ControlFlow::Exit) {
+                    answer(
+                        &webview,
+                        Answer::new(id, Ok(json!({"maximized": window.is_maximized()}))),
+                    );
+                }
+            }
+            Event::UserEvent(UiEvent::WinResize(id, direction)) => {
+                if !window.is_maximized() {
+                    let _ = window.drag_resize_window(direction);
+                }
+                answer(&webview, Answer::new(id, Ok(Value::Null)));
             }
             Event::UserEvent(UiEvent::PickFolder(id)) => {
                 let path = rfd::FileDialog::new()
@@ -487,6 +533,39 @@ fn restore_panel(window: &tao::window::Window) {
     window.set_focus();
 }
 
+// Shared by Alt+F4 / native WM_CLOSE and the custom frameless close button: X hides to tray
+// (servers and jobs keep running) or falls back to the original guarded close.
+fn request_close(
+    window: &tao::window::Window,
+    tray: &Option<tray::TrayIcon>,
+    installing: bool,
+    state: &State,
+    control_flow: &mut ControlFlow,
+) {
+    if tray.as_ref().is_some_and(|icon| icon.ensure_icon()) {
+        // Closing (X / Alt+F4) hides the panel; jobs and servers keep running.
+        if !tray::hide_window(window.hwnd() as _) {
+            message(
+                window.hwnd() as _,
+                "No se pudo ocultar el panel en el área de notificación de Windows.",
+                MB_ICONINFORMATION,
+            );
+        }
+    } else if installing || state.lock().is_ok_and(|manager| !manager.jobs.is_empty()) {
+        // No tray return path: keep the original guarded-close behavior.
+        message(
+            window.hwnd() as _,
+            "Hay una operación en curso. Esperá a que termine para cerrar el panel.",
+            MB_ICONINFORMATION,
+        );
+    } else {
+        if let Some(icon) = tray {
+            icon.remove();
+        }
+        *control_flow = ControlFlow::Exit;
+    }
+}
+
 fn ensure_update_idle(state: &State) -> Result<()> {
     let manager = state
         .lock()
@@ -512,6 +591,23 @@ fn answer(webview: &wry::WebView, reply: Answer) {
     if let Ok(payload) = serde_json::to_string(&reply) {
         let _ = webview.evaluate_script(&format!("window.receiveDesktopReply({payload})"));
     }
+}
+
+// Optional CDP debugging for isolated UI tests; compiled out of release builds.
+#[cfg(debug_assertions)]
+fn with_debug_browser_args(builder: WebViewBuilder<'_>) -> WebViewBuilder<'_> {
+    if let Ok(extra_args) = env::var("VRISING_MANAGER_DEBUG_ARGS") {
+        use wry::WebViewBuilderExtWindows;
+        return builder.with_additional_browser_args(format!(
+            "--disable-features=msWebOOUI,msPdfOOUI,msSmartScreenProtection {extra_args}"
+        ));
+    }
+    builder
+}
+
+#[cfg(not(debug_assertions))]
+fn with_debug_browser_args(builder: WebViewBuilder<'_>) -> WebViewBuilder<'_> {
+    builder
 }
 
 fn asset(request: &Request<Vec<u8>>) -> Response<std::borrow::Cow<'static, [u8]>> {
@@ -556,6 +652,36 @@ fn asset(request: &Request<Vec<u8>>) -> Response<std::borrow::Cow<'static, [u8]>
             "text/css; charset=utf-8",
             include_bytes!("../ui/style.css"),
         ),
+        "/tokens.css" => (
+            StatusCode::OK,
+            "text/css; charset=utf-8",
+            include_bytes!("../ui/tokens.css"),
+        ),
+        "/icons.js" => (
+            StatusCode::OK,
+            "text/javascript; charset=utf-8",
+            include_bytes!("../ui/icons.js"),
+        ),
+        "/fonts/InstrumentSans-Variable.ttf" => (
+            StatusCode::OK,
+            "font/ttf",
+            include_bytes!("../ui/fonts/InstrumentSans-Variable.ttf"),
+        ),
+        "/fonts/Cinzel-Variable.ttf" => (
+            StatusCode::OK,
+            "font/ttf",
+            include_bytes!("../ui/fonts/Cinzel-Variable.ttf"),
+        ),
+        "/assets/hero-carmesi.jpg" => (
+            StatusCode::OK,
+            "image/jpeg",
+            include_bytes!("../ui/assets/hero-carmesi.jpg"),
+        ),
+        "/licenses.txt" => (
+            StatusCode::OK,
+            "text/plain; charset=utf-8",
+            include_bytes!("../ui/licenses.txt"),
+        ),
         _ => (StatusCode::NOT_FOUND, "text/plain", b"Recurso inexistente."),
     };
     Response::builder()
@@ -568,4 +694,45 @@ fn asset(request: &Request<Vec<u8>>) -> Response<std::borrow::Cow<'static, [u8]>
         )
         .body(content.into())
         .unwrap()
+}
+
+#[cfg(test)]
+mod ui_asset_tests {
+    use super::*;
+
+    #[test]
+    fn index_assets_are_served_with_strict_csp_and_no_inline_code() {
+        let html = include_str!("../ui/index.html");
+        assert!(!html.contains(" style="), "HTML must not rely on inline style attributes");
+
+        let mut referenced = Vec::new();
+        for attr in ["src=\"/", "href=\"/"] {
+            let mut rest = html;
+            while let Some(pos) = rest.find(attr) {
+                let after = &rest[pos + attr.len()..];
+                if let Some(end) = after.find('"') {
+                    referenced.push(format!("/{}", &after[..end]));
+                    rest = &after[end..];
+                } else {
+                    break;
+                }
+            }
+        }
+        assert!(referenced.len() >= 8, "expected bundled scripts, styles and images: {referenced:?}");
+        for path in referenced {
+            let request = Request::builder()
+                .uri(format!("{APP_ORIGIN}{path}"))
+                .body(Vec::new())
+                .unwrap();
+            let response = asset(&request);
+            assert_eq!(response.status(), StatusCode::OK, "asset route missing: {path}");
+            let csp = response
+                .headers()
+                .get("Content-Security-Policy")
+                .and_then(|value| value.to_str().ok())
+                .unwrap_or("");
+            assert!(csp.contains("default-src 'self'") && !csp.contains("unsafe-inline"), "CSP weakened: {csp}");
+            assert!(response.headers().get("Content-Type").is_some());
+        }
+    }
 }

@@ -37,6 +37,7 @@ try {
         "$name | $($package.license)"
     }
     $names | Sort-Object | Set-Content -LiteralPath (Join-Path $licenses 'Dependencias.txt') -Encoding utf8NoBOM
+    Copy-Item -LiteralPath (Join-Path $root 'ui/licenses.txt') -Destination (Join-Path $licenses 'Interfaz-Fuentes-e-Iconos.txt')
 
     $filename = "vrising-server-manager-$tag-windows-x64.zip"
     $zip = Join-Path $output $filename

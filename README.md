@@ -1,6 +1,6 @@
 # Gestor de servidores de V Rising
 
-Aplicación de Rust para administrar servidores dedicados de V Rising en Windows x64. El ejecutable abre una ventana de escritorio propia. La interfaz usa Microsoft Edge WebView2, incluido en Windows 11 y disponible en Windows 10.
+Aplicación de Rust para administrar servidores dedicados de V Rising en Windows x64. El ejecutable abre una ventana de escritorio propia sin marco nativo, con barra superior integrada y redimensionado por bordes. La interfaz usa Microsoft Edge WebView2 (incluido en Windows 11 y disponible en Windows 10) con HTML, CSS y JavaScript embebidos en el ejecutable.
 
 Además de crear, configurar y respaldar instancias, el gestor administra jugadores y permite **dar objetos** y **teletransportar personajes** mediante un complemento que instala automáticamente en el servidor.
 
