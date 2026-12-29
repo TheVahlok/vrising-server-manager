@@ -412,4 +412,44 @@ mod tests {
         fs::remove_dir_all(home)?;
         result
     }
+
+    #[test]
+    fn installs_into_existing_loader_without_overwriting_foreign_plugins() -> Result<()> {
+        let root = std::env::temp_dir().join(format!("vrmanager-items-test-{}", rcon::password()?));
+        fs::create_dir_all(root.join("BepInEx/core"))?;
+        fs::write(root.join("winhttp.dll"), b"foreign-loader")?;
+        fs::write(root.join("doorstop_config.ini"), b"enabled=true")?;
+        fs::write(root.join("BepInEx/core/BepInEx.Unity.IL2CPP.dll"), b"core")?;
+
+        let result = (|| -> Result<()> {
+            install(&root)?;
+            assert!(current(&root));
+
+            // A plugin file the manager does not recognize is never replaced.
+            fs::write(root.join(PLUGIN), b"other-plugin")?;
+            assert!(install(&root).is_err());
+            assert_eq!(fs::read(root.join(PLUGIN))?, b"other-plugin");
+            Ok(())
+        })();
+        fs::remove_dir_all(root)?;
+        result
+    }
+
+    #[test]
+    fn refuses_partial_foreign_bepinex_without_touching_files() -> Result<()> {
+        let root = std::env::temp_dir().join(format!("vrmanager-items-test-{}", rcon::password()?));
+        fs::create_dir_all(&root)?;
+        let result = (|| -> Result<()> {
+            fs::write(root.join("doorstop_config.ini"), b"foreign-config")?;
+            assert!(install(&root).is_err());
+            assert_eq!(
+                fs::read_to_string(root.join("doorstop_config.ini"))?,
+                "foreign-config"
+            );
+            assert!(!installed(&root));
+            Ok(())
+        })();
+        fs::remove_dir_all(root)?;
+        result
+    }
 }

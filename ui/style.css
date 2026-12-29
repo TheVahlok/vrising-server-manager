@@ -366,7 +366,7 @@ dd:last-child { margin-bottom: 0 }
     overflow-wrap: anywhere;
 }
 #notice { margin: 0 0 16px }
-#notice.error, #dialog-error { border-color: #843246; color: var(--danger) }
+#notice.error, #dialog-error, #job.error { border-color: #843246; color: var(--danger) }
 .password-field { display: grid; gap: 7px; align-content: start }
 .password-field > label { font-size: 12px }
 .inline-controls { display: flex; align-items: center; gap: 7px }
@@ -376,6 +376,18 @@ dd:last-child { margin-bottom: 0 }
 .copy-status.error { color: var(--danger) }
 
 #world > p { margin-top: 4px }
+.tunnel-note { margin-top: 10px; color: var(--muted); font-size: 13px; line-height: 1.45 }
+.network-subtitle { margin-top: 24px; font-size: 16px }
+#tunnel-form label.tunnel-field { display: block; margin-top: 14px }
+#tunnel-form textarea { width: 100%; margin-top: 6px; font-family: Consolas, monospace }
+.tunnel-checks { margin-top: 12px }
+.tunnel-inline-form { display: flex; flex-wrap: wrap; gap: 12px; align-items: flex-end; margin-top: 14px }
+.tunnel-inline-form label { display: grid; gap: 6px; flex: 1 1 240px }
+.net-block { margin-top: 16px; padding: 14px; border: 1px solid var(--line); border-radius: 6px; background: #17131d }
+.net-block h3 { font-size: 14px; margin-bottom: 8px }
+.net-block p { margin-top: 6px }
+#network code { font-family: Consolas, monospace; font-size: 12px; overflow-wrap: anywhere; user-select: all }
+#network .inline-controls code { flex: 1; padding: 8px; background: #0f0d14; border-radius: 4px }
 #world label, #dialog label { margin-top: 14px }
 #world-tools label, #players .world-filters label { margin-top: 0 }
 .world-tools {
@@ -486,6 +498,20 @@ dialog .actions { justify-content: flex-end; margin-top: 22px; padding-top: 16px
 #update-status { min-height: 22px; color: var(--text) }
 #updates-progress { display: block; width: 100%; height: 6px; accent-color: var(--accent-line); margin-top: 14px }
 #player-dialog-target { color: var(--text); font-weight: 600 }
+.summary #delete-server { background: transparent; color: var(--danger); border-color: #843246 }
+#delete-confirm { background: #7a1f38; border-color: #b33b5a; color: #fff }
+#delete-confirm:disabled { background: #4b2331; border-color: #5c3544; color: #b9a6ad; cursor: default }
+#delete-target { font-weight: 600 }
+#delete-paths, #delete-backups-note, #delete-status { color: var(--muted); font-size: 13px }
+#delete-error { color: var(--danger) }
+.delete-files-row { display: flex; align-items: flex-start; gap: 10px; margin-top: 16px; padding: 12px 14px; border: 1px solid #843246; border-radius: 5px; background: #26121b; cursor: pointer }
+.delete-files-row input { margin-top: 3px }
+#delete-progress, #move-progress { display: block; width: 100%; height: 6px; accent-color: var(--accent-line); margin-top: 14px }
+#move-status { color: var(--muted); font-size: 13px }
+#move-error { color: var(--danger) }
+.move-label { display: block; margin-top: 16px }
+.move-path, .move-impact { font-family: Consolas, monospace; font-size: 12px; line-height: 1.45 }
+.move-impact { font-family: inherit; font-size: 13px; color: var(--text) }
 
 #teleport-setup-text { margin: 8px 0 12px }
 #teleport-title { overflow-wrap: anywhere }
