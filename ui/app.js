@@ -6,6 +6,11 @@ let currentTab = 'general';
 let mode = 'create';
 let generation = 0;
 let refreshSequence = 0;
+let initializedDetailsFor = null;
+const detailsEpochs = new Map();
+const pendingDetailsRefresh = new Set();
+const detailsLoops = new Map();
+let createNoticeFor = null;
 let renderedServers = '';
 
 let requestId = 0;
@@ -25,7 +30,8 @@ function api(path, data) {
         const timeout = setTimeout(() => {
             pending.delete(id);
             reject(new Error('El gestor no respondió a tiempo.'));
-        }, (path === 'pick-folder' || path === 'updates/install') ? 600_000 : 30_000);
+        // Recursive deletion can take longer than a normal IPC call; never time out at 30s into a resend.
+        }, (path === 'pick-folder' || path === 'pick-file' || path === 'updates/install') ? 600_000 : ((path.endsWith('/delete') || path.endsWith('/move')) ? 900_000 : (path.endsWith('/network-check') ? 60_000 : 30_000)));
         pending.set(id, {resolve, reject, timeout});
         try {
             window.ipc.postMessage(JSON.stringify({id, path, data}));
@@ -37,11 +43,31 @@ function api(path, data) {
     });
 }
 
-function notice(message, error = false) {
+const NOTICE_TIMEOUT_MS = 5000;
+let noticeTimer = null;
+
+function notice(message, kind = 'info') {
+    if (noticeTimer !== null) {
+        clearTimeout(noticeTimer);
+        noticeTimer = null;
+    }
     const node = byId('notice');
     node.textContent = message;
     node.hidden = !message;
-    node.classList.toggle('error', error);
+    node.classList.toggle('error', kind === 'error' || kind === 'warning');
+    if (message && kind === 'success') {
+        const timer = setTimeout(() => {
+            if (noticeTimer !== timer) return;
+            noticeTimer = null;
+            node.textContent = '';
+            node.hidden = true;
+        }, NOTICE_TIMEOUT_MS);
+        noticeTimer = timer;
+    }
+}
+
+function serverMessageTone(server) {
+    return ['success', 'warning', 'error'].includes(server?.messageKind) ? server.messageKind : 'info';
 }
 
 function copyStatus(id, message, error = false) {
@@ -72,7 +98,9 @@ const serverStates = {
 };
 
 function serverState(server) {
-    return server.job ? [server.job, 'waiting'] : serverStates[server.state] || serverStates.unknown;
+    if (server.job) return [server.job, 'waiting'];
+    if (server.setupPending) return ['Preparación inicial pendiente', 'interrupted'];
+    return serverStates[server.state] || serverStates.unknown;
 }
 
 function renderOverview() {
@@ -107,39 +135,96 @@ function renderOverview() {
     byId('root').textContent = server.root;
     byId('data').textContent = server.data;
     byId('install').hidden = !server.managed;
-    byId('install').textContent = server.installed ? 'Actualizar con SteamCMD' : 'Instalar con SteamCMD';
+    byId('install').textContent = server.setupPending
+        ? 'Reintentar instalación con SteamCMD'
+        : (server.installed ? 'Actualizar con SteamCMD' : 'Instalar con SteamCMD');
     const unavailable = !!server.job || server.running || ['external', 'unknown'].includes(server.state);
     byId('install').disabled = unavailable;
-    byId('start').disabled = unavailable || !server.installed;
+    byId('start').disabled = unavailable || !server.installed || server.setupPending;
     byId('stop').disabled = byId('restart').disabled = !!server.job || !server.running;
     byId('backup').disabled = unavailable;
-    byId('job').textContent = server.message || '';
-    byId('job').hidden = !byId('job').textContent;
+    byId('delete-server').disabled = unavailable || deleteBusy;
+    byId('move-server').disabled = unavailable || moveBusy || deleteBusy;
+    renderJobBanner(server);
     renderItemAvailability();
     renderTeleport();
+}
+
+let jobBannerKey = null;
+let jobBannerTimer = null;
+const hiddenJobSeqs = new Map();
+
+function renderJobBanner(server) {
+    const node = byId('job');
+    let text = server.message || '';
+    let kind = text ? serverMessageTone(server) : 'info';
+    let key = text ? 'msg:' + server.id + ':' + server.messageSeq : '';
+    if (!text && server.setupPending && !server.job) {
+        text = 'La preparación inicial no terminó. Usá Reintentar instalación con SteamCMD y revisá Registros → SteamCMD.';
+        kind = 'warning';
+        key = 'hint:' + server.id;
+    }
+    if (kind === 'success' && text && hiddenJobSeqs.get(server.id) === server.messageSeq) text = '';
+    if (key === jobBannerKey) return;
+
+    if (jobBannerTimer !== null) {
+        clearTimeout(jobBannerTimer);
+        jobBannerTimer = null;
+    }
+    jobBannerKey = key;
+    node.textContent = text;
+    node.hidden = !text;
+    node.classList.toggle('error', kind === 'error' || kind === 'warning');
+    if (text && kind === 'success') {
+        const id = server.id;
+        const seq = server.messageSeq;
+        const timer = setTimeout(() => {
+            if (jobBannerTimer !== timer || jobBannerKey !== key) return;
+            jobBannerTimer = null;
+            hiddenJobSeqs.set(id, seq);
+            node.textContent = '';
+            node.hidden = true;
+        }, NOTICE_TIMEOUT_MS);
+        jobBannerTimer = timer;
+    }
 }
 
 async function refresh() {
     const request = ++refreshSequence;
     const result = await api('servers');
     if (request !== refreshSequence) return;
+    const previousSteam = new Map(servers.map(server => [server.id, !!server.steamJob]));
     servers = result;
     renderOverview();
+    for (const server of result) {
+        const wasSteam = previousSteam.get(server.id);
+        if (wasSteam !== undefined && wasSteam !== !!server.steamJob) {
+            detailsEpochs.set(server.id, (detailsEpochs.get(server.id) || 0) + 1);
+            if (wasSteam && !server.steamJob) pendingDetailsRefresh.add(server.id);
+        }
+    }
+    if (createNoticeFor !== null) {
+        const tracked = result.find(entry => entry.id === createNoticeFor);
+        if (!tracked || !tracked.job) {
+            createNoticeFor = null;
+            if (tracked) {
+                if (tracked.message) notice(tracked.message, serverMessageTone(tracked));
+                else if (tracked.setupPending) notice('La preparación inicial no terminó. Usá Reintentar instalación con SteamCMD.', 'warning');
+                else notice('Servidor listo: instalación y complementos preparados.', 'success');
+            }
+        }
+    }
+    if (selected !== null && pendingDetailsRefresh.has(selected)) {
+        scheduleDetailsRefresh(selected);
+    }
 }
 
-async function select(id) {
-    selected = id;
-    const request = ++generation;
-    resetPlayers();
-    notice('');
-    renderOverview();
-    byId('tabs').hidden = true;
-    for (const tab of document.querySelectorAll('.tab')) tab.hidden = true;
-    try {
-        const details = await api('servers/' + id + '/details');
-        if (request !== generation) return;
-        const form = byId('general');
-        const host = details.host;
+function applyDetails(id, details, preserveDrafts = false) {
+    const form = byId('general');
+    const host = details.host;
+    const presets = form.elements.namedItem('GameSettingsPreset');
+    const currentChoice = presets.value;
+    if (!preserveDrafts) {
         for (const key of ['Name', 'Password', 'Port', 'QueryPort', 'MaxConnectedUsers']) {
             form.elements.namedItem(key).value = host[key] ?? '';
         }
@@ -147,16 +232,74 @@ async function select(id) {
         for (const key of ['ListOnSteam', 'ListOnEOS']) {
             form.elements.namedItem(key).checked = !!host[key];
         }
-        const presets = form.elements.namedItem('GameSettingsPreset');
-        const configured = host.GameSettingsPreset || '';
-        const options = new Set(['', 'StandardPvE', 'StandardPvP', ...details.presets, configured]);
-        presets.replaceChildren(...[...options].map(value => new Option(value || 'Personalizado', value)));
-        presets.value = configured;
-        loadWorldSettings(id, details);
-        byId('tabs').hidden = false;
+    }
+    const configured = host.GameSettingsPreset || '';
+    const options = new Set(['', 'StandardPvE', 'StandardPvP', ...details.presets, configured]);
+    if (preserveDrafts) options.add(currentChoice);
+    presets.replaceChildren(...[...options].map(value => new Option(value || 'Personalizado', value)));
+    presets.value = preserveDrafts ? currentChoice : configured;
+    loadWorldSettings(id, details, preserveDrafts);
+    byId('tabs').hidden = false;
+}
+
+function scheduleDetailsRefresh(id) {
+    pendingDetailsRefresh.add(id);
+    const running = detailsLoops.get(id);
+    if (running) return running;
+    const loop = drainDetailsRefresh(id)
+        .catch(() => {})
+        .finally(() => detailsLoops.delete(id));
+    detailsLoops.set(id, loop);
+    return loop;
+}
+
+async function drainDetailsRefresh(id) {
+    while (pendingDetailsRefresh.has(id) && selected === id) {
+        const server = servers.find(entry => entry.id === id);
+        if (!server || server.job || initializedDetailsFor !== id || worldView?.id !== id || worldView?.saving) return;
+        const epoch = detailsEpochs.get(id) || 0;
+        const instance = generation;
+        let details;
+        try {
+            details = await api('servers/' + id + '/details');
+        } catch {
+            // Keep pendingDetailsRefresh so the next poll retries the fetch.
+            return;
+        }
+        if (selected !== id || instance !== generation || !pendingDetailsRefresh.has(id)) return;
+        const current = servers.find(entry => entry.id === id);
+        if (!current || current.job || initializedDetailsFor !== id || worldView?.id !== id || worldView?.saving) return;
+        if (epoch !== (detailsEpochs.get(id) || 0)) continue;
+        applyDetails(id, details, true);
+        pendingDetailsRefresh.delete(id);
+    }
+}
+
+async function select(id) {
+    selected = id;
+    resetNetworkPanel();
+    const request = ++generation;
+    initializedDetailsFor = null;
+    if (createNoticeFor !== null && createNoticeFor !== id) createNoticeFor = null;
+    resetPlayers();
+    notice('');
+    renderOverview();
+    byId('tabs').hidden = true;
+    for (const tab of document.querySelectorAll('.tab')) tab.hidden = true;
+    try {
+        let details = null;
+        for (let attempt = 0; ; attempt++) {
+            const epoch = detailsEpochs.get(id) || 0;
+            details = await api('servers/' + id + '/details');
+            if (request !== generation || selected !== id) return;
+            if (epoch === (detailsEpochs.get(id) || 0) || attempt >= 3) break;
+        }
+        initializedDetailsFor = id;
+        pendingDetailsRefresh.delete(id);
+        applyDetails(id, details);
         showTab(currentTab);
     } catch (error) {
-        if (request === generation) notice(error.message, true);
+        if (request === generation) notice(error.message, 'error');
     }
 }
 
@@ -167,7 +310,184 @@ function showTab(tab) {
     for (const section of document.querySelectorAll('.tab')) section.hidden = section.id !== tab;
     if (tab === 'logs') loadLog();
     if (tab === 'players') loadPlayers();
+    if (tab === 'network') loadTunnelPanel();
 }
+
+let tunnelFormLoadedFor = null;
+let tunnelStatusRequest = 0;
+let tunnelPanelToken = 0;
+let networkCheckToken = 0;
+
+function setTunnelFormDisabled(disabled) {
+    for (const id of ['tunnel-enabled', 'tunnel-exe', 'tunnel-browse', 'tunnel-args', 'tunnel-endpoint', 'tunnel-save']) {
+        byId(id).disabled = disabled;
+    }
+}
+
+function resetNetworkPanel() {
+    tunnelFormLoadedFor = null;
+    tunnelPanelToken++;
+    tunnelStatusRequest++;
+    networkCheckToken++;
+    byId('tunnel-enabled').checked = false;
+    byId('tunnel-exe').value = '';
+    byId('tunnel-args').value = '';
+    byId('tunnel-endpoint').value = '';
+    byId('wan-ip').value = '';
+    setTunnelFormDisabled(true);
+    netText('tunnel-state', 'Cargando estado del túnel…');
+    netText('tunnel-live-endpoint', '');
+    netText('tunnel-endpoint-note', '');
+    netText('tunnel-log', '');
+    byId('network-results').hidden = true;
+    copyStatus('network-status', '');
+    byId('network-run').disabled = false;
+}
+
+async function loadTunnelPanel() {
+    const id = selected;
+    if (!id) return;
+    if (tunnelFormLoadedFor !== id) {
+        const instance = generation;
+        const token = ++tunnelPanelToken;
+        setTunnelFormDisabled(true);
+        try {
+            const status = await api('servers/' + id + '/tunnel');
+            if (instance !== generation || token !== tunnelPanelToken || selected !== id || currentTab !== 'network') return;
+            byId('tunnel-enabled').checked = status.config.enabled === true;
+            byId('tunnel-exe').value = status.config.executable || '';
+            byId('tunnel-args').value = (status.config.args || []).join('\n');
+            byId('tunnel-endpoint').value = status.config.public_endpoint || '';
+            tunnelFormLoadedFor = id;
+            setTunnelFormDisabled(false);
+        } catch (error) {
+            if (instance === generation && token === tunnelPanelToken && selected === id) {
+                netText('tunnel-state', 'No se pudo cargar la configuración del túnel. Volvé a abrir la pestaña para reintentar.');
+                notice(error.message, 'error');
+            }
+            return;
+        }
+    }
+    await loadTunnelStatus();
+}
+
+async function loadTunnelStatus() {
+    const id = selected;
+    if (!id || currentTab !== 'network') return;
+    const instance = generation;
+    const request = ++tunnelStatusRequest;
+    try {
+        const status = await api('servers/' + id + '/tunnel');
+        if (instance !== generation || selected !== id || currentTab !== 'network' || request !== tunnelStatusRequest) return;
+        byId('tunnel-state').textContent = status.running
+            ? 'Cliente de túnel activo (proceso exclusivo de esta instancia).'
+            : 'Cliente de túnel detenido.';
+        byId('tunnel-live-endpoint').textContent = status.endpoint || 'No detectado';
+        byId('tunnel-endpoint-note').textContent = status.endpointNote || '';
+        const logNode = byId('tunnel-log');
+        const logText = status.log || 'Todavía no hay registro del túnel.';
+        if (logNode.textContent !== logText) {
+            logNode.textContent = logText;
+            logNode.scrollTop = logNode.scrollHeight;
+        }
+    } catch {
+        // Keep previous live status on transient poll errors.
+    }
+}
+
+byId('tunnel-browse').onclick = async () => {
+    const instance = generation;
+    try {
+        const path = await api('pick-file');
+        if (path && instance === generation) byId('tunnel-exe').value = path;
+    } catch (error) { notice(error.message, 'error'); }
+};
+
+byId('tunnel-form').onsubmit = async event => {
+    event.preventDefault();
+    const id = selected;
+    const instance = generation;
+    if (!id || tunnelFormLoadedFor !== id) return;
+    const payload = {
+        enabled: byId('tunnel-enabled').checked,
+        executable: byId('tunnel-exe').value.trim(),
+        args: byId('tunnel-args').value.split(/\r?\n/).map(line => line.trim()).filter(Boolean),
+        publicEndpoint: byId('tunnel-endpoint').value.trim(),
+    };
+    const button = byId('tunnel-save');
+    button.disabled = true;
+    try {
+        const result = await api('servers/' + id + '/tunnel', payload);
+        if (selected === id && instance === generation) notice(result.message, result.persistent ? 'info' : 'success');
+        if (selected === id && instance === generation) await loadTunnelStatus();
+    } catch (error) {
+        if (selected === id && instance === generation) notice(error.message, 'error');
+    } finally {
+        if (tunnelFormLoadedFor === id && instance === generation) button.disabled = false;
+    }
+};
+
+function netText(id, value) {
+    byId(id).textContent = value || '';
+}
+
+function renderNetworkCheck(result) {
+    const obs = result.stun.observation;
+    netText('net-stun-text', result.stun.ok && obs
+        ? 'IP pública observada: ' + obs.ip + ' · puerto mapeado del socket STUN: ' + obs.mapped_port + ' (puerto local efímero: ' + obs.local_ephemeral_port + ', servidor ' + obs.server + ').'
+        : 'STUN no respondió dentro del tiempo acotado: ' + (result.stun.error || 'sin detalle.'));
+    netText('net-stun-note', result.stun.note);
+    netText('net-nat-text', result.nat.message);
+    netText('net-wan-note', result.nat.wanNote);
+    netText('net-local-game', result.local.game.message + ' (Puerto juego UDP ' + result.local.game.port + ')');
+    netText('net-local-query', result.local.query.message + ' (Puerto consulta UDP ' + result.local.query.port + ')');
+    netText('net-local-note', result.local.note);
+    netText('net-endpoint-text', result.endpoint.value
+        ? result.endpoint.value + ' · ' + result.endpoint.note
+        : 'Sin endpoint: ' + result.endpoint.note);
+    const ips = (result.endpoint.resolvedIps || []).join(', ');
+    netText('net-endpoint-ips', result.endpoint.value
+        ? (ips ? 'IPs resueltas para el host: ' + ips + '. ' : 'IPs del host: no resueltas. ') + (result.endpoint.dnsNote || '') + ' El host:puerto y las IPs se informan por separado.'
+        : '');
+    netText('net-ext-summary', result.internet.message);
+    netText('net-ext-game', result.internet.game.message);
+    netText('net-ext-query', result.internet.query.message);
+    netText('net-a2s-cmd', result.internet.query.a2sCommand);
+    netText('net-a2s-note', result.internet.query.reproducibleNote);
+    byId('network-results').hidden = false;
+}
+
+byId('network-form').onsubmit = async event => {
+    event.preventDefault();
+    const id = selected;
+    const instance = generation;
+    if (!id) return;
+    const token = ++networkCheckToken;
+    const button = byId('network-run');
+    button.disabled = true;
+    copyStatus('network-status', 'Consultando STUN (sólo lectura)…');
+    const current = () => token === networkCheckToken && instance === generation && selected === id;
+    try {
+        const result = await api('servers/' + id + '/network-check', {wanIp: byId('wan-ip').value});
+        if (current()) {
+            copyStatus('network-status', '');
+            renderNetworkCheck(result);
+        }
+    } catch (error) {
+        if (current()) copyStatus('network-status', error.message, true);
+    } finally {
+        if (current()) button.disabled = false;
+    }
+};
+
+byId('net-a2s-copy').onclick = async () => {
+    try {
+        await navigator.clipboard.writeText(byId('net-a2s-cmd').textContent);
+        notice('Comando de diagnóstico copiado.', 'success');
+    } catch {
+        notice('No se pudo copiar. Seleccioná y copiá el comando manualmente.', 'warning');
+    }
+};
 
 async function loadLog() {
     const id = selected;
@@ -178,7 +498,7 @@ async function loadLog() {
         const log = byId('log');
         log.textContent = result.log || 'Todavía no hay registros.';
         log.scrollTop = log.scrollHeight;
-    } catch (error) { notice(error.message, true); }
+    } catch (error) { notice(error.message, 'error'); }
 }
 
 function openDialog(operation) {
@@ -188,6 +508,8 @@ function openDialog(operation) {
     const importing = operation === 'import';
     byId('dialog-title').textContent = importing ? 'Importar instalación existente' : 'Crear servidor';
     byId('create-field').hidden = importing;
+    byId('base-folder-field').hidden = importing;
+    byId('create-base-hint').textContent = 'Se crea una subcarpeta propia server-{id} dentro de la carpeta elegida (con el ID que asigna el gestor). Si la dejás vacía se usa la carpeta predeterminada del gestor.';
     byId('import-fields').hidden = !importing;
     form.elements.name.required = !importing;
     form.elements.root.required = importing;
@@ -197,28 +519,44 @@ function openDialog(operation) {
 
 async function save(payload) {
     const id = selected;
+    const instance = generation;
     try {
         const result = await api('servers/' + id + '/save', payload);
-        if (selected === id) {
-            if (payload.kind === 'host') {
-                const details = await api('servers/' + id + '/details');
-                if (selected === id) loadWorldSettings(id, details);
-            }
-            if (selected === id) notice(result.message);
+        if (payload.kind === 'host' && servers.some(server => server.id === id)) {
+            // Invalidate any details snapshot started before this save so presets/world converge.
+            detailsEpochs.set(id, (detailsEpochs.get(id) || 0) + 1);
+            scheduleDetailsRefresh(id);
+        }
+        if (selected === id && instance === generation) {
+            notice(result.message, 'success');
         }
         await refresh();
-    } catch (error) { notice(error.message, true); }
+    } catch (error) { notice(error.message, 'error'); }
 }
 
 byId('server-form').addEventListener('submit', async event => {
     event.preventDefault();
     const button = event.submitter || event.currentTarget.querySelector("button[type=submit]");
+    const submitting = mode;
     button.disabled = true;
     try {
-        const result = await api(mode, Object.fromEntries(new FormData(event.currentTarget)));
+        const result = await api(submitting, Object.fromEntries(new FormData(event.currentTarget)));
         byId('dialog').close();
+        if (submitting === 'create') {
+            currentTab = 'general';
+            byId('log-type').value = 'steam-log';
+        }
         await refresh();
         await select(result.id);
+        if (submitting === 'create' && selected === result.id) {
+            const server = servers.find(entry => entry.id === result.id);
+            if (server?.job) {
+                createNoticeFor = result.id;
+                notice('Servidor creado. Estamos instalando V Rising, BepInEx y el complemento de jugadores en segundo plano; podés editar y guardar la configuración general mientras tanto.', 'info');
+            } else {
+                notice(server?.message || 'Servidor creado.', server?.message ? serverMessageTone(server) : 'success');
+            }
+        }
     } catch (error) {
         byId('dialog-error').textContent = error.message;
         byId('dialog-error').hidden = false;
@@ -228,11 +566,257 @@ byId('server-form').addEventListener('submit', async event => {
 byId('new').onclick = byId('welcome-new').onclick = () => openDialog('create');
 byId('import').onclick = () => openDialog('import');
 byId('cancel').onclick = () => byId('dialog').close();
+
+let deleteTarget = null;
+let deleteBusy = false;
+const deleteDialog = byId('delete-dialog');
+const deleteFilesInput = byId('delete-files');
+
+function renderDeleteImpact() {
+    const target = deleteTarget;
+    if (!target) return;
+    byId('delete-files-row').hidden = !target.managed;
+    if (!target.managed) {
+        byId('delete-impact').textContent =
+            'Se quitará de la lista del gestor sin borrar ni modificar sus carpetas externas de instalación o datos. Después podés volver a importarlo.';
+    } else if (deleteFilesInput.checked) {
+        byId('delete-impact').textContent =
+            'Se borrarán de forma permanente la instalación, la configuración y la partida guardada en la carpeta de la instancia. Esta pérdida no se puede deshacer.';
+    } else {
+        byId('delete-impact').textContent =
+            'Por defecto sólo se quita del gestor y se conservan todos sus archivos en disco (instalación, configuración y partida). Después podés volver a importarlo.';
+    }
+    byId('delete-paths').textContent = target.managed && deleteFilesInput.checked
+        ? 'Carpeta que se elimina: ' + target.root
+        : 'Carpeta que se conserva: ' + target.root;
+}
+
+byId('delete-server').onclick = () => {
+    const server = servers.find(entry => entry.id === selected);
+    if (!server || deleteBusy || byId('delete-server').disabled) return;
+    deleteTarget = {id: server.id, root: server.root, managed: server.managed};
+    deleteFilesInput.checked = false;
+    deleteFilesInput.disabled = false;
+    byId('delete-confirm').disabled = byId('delete-cancel').disabled = false;
+    byId('delete-progress').hidden = true;
+    copyStatus('delete-status', '');
+    copyStatus('delete-error', '');
+    byId('delete-target').textContent = server.name + (server.managed ? '' : ' · Instalación importada');
+    renderDeleteImpact();
+    deleteDialog.showModal();
+    byId('delete-cancel').focus();
+};
+
+deleteFilesInput.onchange = renderDeleteImpact;
+byId('delete-cancel').onclick = () => {
+    if (!deleteBusy) deleteDialog.close();
+};
+deleteDialog.addEventListener('cancel', event => {
+    if (deleteBusy) event.preventDefault();
+});
+deleteDialog.addEventListener('close', () => {
+    if (!deleteBusy) deleteTarget = null;
+});
+
+byId('delete-form').onsubmit = async event => {
+    event.preventDefault();
+    if (deleteBusy || !deleteTarget) return;
+    const target = deleteTarget;
+    const deleteFiles = target.managed && deleteFilesInput.checked;
+    deleteBusy = true;
+    byId('delete-confirm').disabled = byId('delete-cancel').disabled = deleteFilesInput.disabled = true;
+    renderOverview();
+    copyStatus('delete-error', '');
+    copyStatus(
+        'delete-status',
+        deleteFiles
+            ? 'Moviendo los archivos a una carpeta temporal y eliminándolos. No cierres el gestor…'
+            : 'Retirando el servidor del gestor…'
+    );
+    byId('delete-progress').hidden = false;
+    try {
+        const result = await api('servers/' + target.id + '/delete', {confirmed: true, deleteFiles});
+        byId('delete-dialog').close();
+        deleteTarget = null;
+        // Remove locally and invalidate in-flight list/detail snapshots before any further fetch.
+        servers = servers.filter(server => server.id !== target.id);
+        hiddenJobSeqs.delete(target.id);
+        refreshSequence++;
+        detailsEpochs.set(target.id, (detailsEpochs.get(target.id) || 0) + 1);
+        pendingDetailsRefresh.delete(target.id);
+        if (createNoticeFor === target.id) createNoticeFor = null;
+        if (selected === target.id) {
+            generation++;
+            initializedDetailsFor = null;
+            if (servers.length) {
+                await select(servers[0].id);
+            } else {
+                selected = null;
+                resetPlayers();
+                byId('tabs').hidden = true;
+                notice('');
+                renderOverview();
+            }
+        } else {
+            renderOverview();
+        }
+        // The deletion is already definitive: never let a follow-up poll failure hide the result/warning.
+        refresh().catch(() => {});
+        notice(result.message || 'Operación completada.', result.warning ? 'warning' : 'success');
+    } catch (error) {
+        if (deleteTarget && deleteTarget.id === target.id) {
+            copyStatus('delete-status', '');
+            copyStatus('delete-error', error.message, true);
+        } else {
+            notice(error.message, 'error');
+        }
+    } finally {
+        deleteBusy = false;
+        byId('delete-confirm').disabled = byId('delete-cancel').disabled = false;
+        if (deleteTarget) deleteFilesInput.disabled = false;
+        byId('delete-progress').hidden = true;
+        renderOverview();
+    }
+};
+byId('create-base-folder').oninput = () => {
+    const value = byId('create-base-folder').value.trim();
+    byId('create-base-hint').textContent = value
+        ? 'Destino de la nueva instancia: ' + value.replace(/[\\/]+$/, '') + '\\server-{id} (el ID se asigna al crearla). No debe existir esa subcarpeta previamente.'
+        : 'Se crea una subcarpeta propia server-{id} dentro de la carpeta elegida (con el ID que asigna el gestor). Si la dejás vacía se usa la carpeta predeterminada del gestor.';
+};
+
+let moveTarget = null;
+let moveBusy = false;
+const moveDialog = byId('move-dialog');
+
+function isInsideFolder(child, parent) {
+    const norm = value => value.replace(/\//g, '\\').replace(/\\+$/, '').toLowerCase();
+    const c = norm(child);
+    const p = norm(parent);
+    return c === p || c.startsWith(p + '\\');
+}
+
+function updateMovePreview() {
+    if (!moveTarget) return;
+    const base = byId('move-base').value.trim().replace(/[\\/]+$/, '');
+    const finalRoot = base ? base + '\\server-' + moveTarget.id : '';
+    byId('move-preview').textContent = finalRoot
+        ? 'Destino final previsto (debe ser nuevo): ' + finalRoot
+        : 'Elegí o ingresá la carpeta base de destino para ver la subcarpeta exacta.';
+    byId('move-confirm').disabled = moveBusy || !byId('move-confirm-check').checked || !base;
+}
+
+byId('move-server').onclick = () => {
+    const server = servers.find(entry => entry.id === selected);
+    if (!server || moveBusy || byId('move-server').disabled) return;
+    const internalData = server.managed || isInsideFolder(server.data, server.root);
+    moveTarget = {id: server.id, root: server.root, data: server.data, managed: server.managed, internalData};
+    byId('move-base').value = '';
+    byId('move-confirm-check').checked = false;
+    byId('move-confirm-check').disabled = false;
+    byId('move-base').disabled = false;
+    byId('move-browse').disabled = false;
+    byId('move-cancel').disabled = false;
+    byId('move-progress').hidden = true;
+    copyStatus('move-status', '');
+    copyStatus('move-error', '');
+    byId('move-origin').textContent = server.root + (server.managed ? '' : ' (instalación importada)');
+    byId('move-origin-data').textContent = 'Carpeta de datos: ' + server.data + (internalData ? ' (interna a la instalación)' : ' (externa — no se traslada)');
+    byId('move-impact').textContent = (!server.managed && !internalData)
+        ? 'Se traslada la carpeta de instalación a la subcarpeta nueva indicada. La carpeta de datos externa queda intacta en su ubicación actual y sigue asociada. La instancia mantiene su carácter importado, su ID, configuración, respaldos y ajustes del túnel.'
+        : (!server.managed
+            ? 'Se traslada la carpeta de instalación junto con su carpeta de datos interna a la subcarpeta nueva y se actualizan sus rutas. La instancia mantiene su carácter importado, ID, configuración, respaldos y ajustes del túnel.'
+            : 'Se traslada la carpeta completa de la instancia (instalación, save-data con la partida, permisos de jugadores, logs y complementos) a la subcarpeta nueva. Se conservan ID, configuración, partida, respaldos y estado del túnel (si el ejecutable del túnel está dentro de la instalación, su ruta se ajusta junto con el registro).')
+        + ' Destino exclusivamente nuevo: nunca se fusiona ni sobrescribe carpetas existentes. Entre unidades se copia y verifica contenido antes de registrar y limpiar el origen; sólo se borra el origen si coincide con lo verificado.';
+    updateMovePreview();
+    moveDialog.showModal();
+    byId('move-cancel').focus();
+};
+
+byId('move-base').oninput = updateMovePreview;
+byId('move-confirm-check').onchange = updateMovePreview;
+byId('move-browse').onclick = async () => {
+    const instance = generation;
+    try {
+        const path = await api('pick-folder');
+        if (path && moveTarget && !moveBusy && instance === generation) {
+            byId('move-base').value = path;
+            updateMovePreview();
+        }
+    } catch (error) {
+        if (moveTarget) copyStatus('move-error', error.message, true);
+    }
+};
+byId('move-cancel').onclick = () => {
+    if (!moveBusy) moveDialog.close();
+};
+moveDialog.addEventListener('cancel', event => {
+    if (moveBusy) event.preventDefault();
+});
+moveDialog.addEventListener('close', () => {
+    if (!moveBusy) moveTarget = null;
+});
+
+byId('move-form').onsubmit = async event => {
+    event.preventDefault();
+    if (moveBusy || !moveTarget || !byId('move-confirm-check').checked) return;
+    const target = moveTarget;
+    const instance = generation;
+    const baseFolder = byId('move-base').value.trim();
+    if (!baseFolder) return;
+    moveBusy = true;
+    byId('move-confirm').disabled = byId('move-cancel').disabled = true;
+    byId('move-base').disabled = byId('move-confirm-check').disabled = byId('move-browse').disabled = true;
+    byId('move-progress').hidden = false;
+    copyStatus('move-error', '');
+    copyStatus('move-status', 'Moviendo instalación… Puede tardar si cambia de unidad. No cierres el gestor mientras tanto.');
+    renderOverview();
+    try {
+        const result = await api('servers/' + target.id + '/move', {confirmed: true, baseFolder});
+        byId('move-dialog').close();
+        moveTarget = null;
+        detailsEpochs.set(target.id, (detailsEpochs.get(target.id) || 0) + 1);
+        pendingDetailsRefresh.delete(target.id);
+        await refresh().catch(() => {});
+        if (selected === target.id && instance === generation) {
+            scheduleDetailsRefresh(target.id);
+            if (result.tunnelExeChanged) {
+                if (tunnelFormLoadedFor === target.id && typeof result.tunnelClientExe === 'string') {
+                    byId('tunnel-exe').value = result.tunnelClientExe;
+                } else {
+                    tunnelFormLoadedFor = null;
+                }
+                if (currentTab === 'network') loadTunnelStatus();
+            }
+        }
+        notice(result.message || 'Instalación movida.', result.warning ? 'warning' : 'success');
+    } catch (error) {
+        if (moveTarget && moveTarget.id === target.id) {
+            copyStatus('move-status', '');
+            copyStatus('move-error', error.message, true);
+        } else {
+            notice(error.message, 'error');
+        }
+        await refresh().catch(() => {});
+    } finally {
+        moveBusy = false;
+        byId('move-progress').hidden = true;
+        byId('move-cancel').disabled = byId('move-base').disabled = false;
+        byId('move-confirm-check').disabled = byId('move-browse').disabled = false;
+        updateMovePreview();
+        renderOverview();
+    }
+};
+
 for (const button of document.querySelectorAll('[data-folder]')) {
     button.onclick = async () => {
         try {
             const path = await api('pick-folder');
-            if (path) byId('server-form').elements.namedItem(button.dataset.folder).value = path;
+            if (path) {
+                const input = byId('server-form').elements.namedItem(button.dataset.folder);
+                input.value = path;
+                input.dispatchEvent(new Event('input'));
+            }
         } catch (error) {
             byId('dialog-error').textContent = error.message;
             byId('dialog-error').hidden = false;
@@ -248,7 +832,7 @@ byId('open-backups').onclick = async () => {
     try {
         await api('servers/' + selected + '/open-backups', {});
     } catch (error) {
-        if (instance === generation) notice(error.message, true);
+        if (instance === generation) notice(error.message, 'error');
     } finally {
         button.disabled = false;
     }
@@ -264,7 +848,7 @@ for (const button of document.querySelectorAll('[data-op]')) {
                 byId('log-type').value = 'steam-log';
                 showTab('logs');
             }
-        } catch (error) { notice(error.message, true); await refresh().catch(() => {}); }
+        } catch (error) { notice(error.message, 'error'); await refresh().catch(() => {}); }
     };
 }
 byId('general').onsubmit = event => {
@@ -296,11 +880,12 @@ initTeleport();
 refresh().then(async () => {
     if (servers.length) await select(servers[0].id);
     const result = await api('updates/started');
-    if (result === 'updated') notice('El gestor se actualizó correctamente.');
-    if (result === 'recovered') notice('No se pudo completar la actualización. Podés seguir usando la versión anterior.', true);
-}).catch(error => notice(error.message, true));
+    if (result === 'updated') notice('El gestor se actualizó correctamente.', 'success');
+    if (result === 'recovered') notice('No se pudo completar la actualización. Podés seguir usando la versión anterior.', 'warning');
+}).catch(error => notice(error.message, 'error'));
 setInterval(() => refresh().then(() => {
     if (currentTab === 'logs' && selected) loadLog();
+    if (currentTab === 'network' && selected) loadTunnelStatus();
 }).catch(() => {}), 3000);
 
 const updateDialog = byId('update-dialog');

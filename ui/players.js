@@ -36,7 +36,7 @@ function renderPlayerPlugin(target, prefix, retryRender) {
             ' para activar el complemento. Los jugadores conectados se van a desconectar.';
     } else if (preparing || canPrepare) {
         explanation = 'Preparando el complemento…';
-    } else if (needsSetup && server?.message?.startsWith('Error:')) {
+    } else if (needsSetup && server?.messageKind === 'error') {
         explanation = server.message.slice('Error: '.length);
     }
     const setup = byId(prefix + '-setup-text');

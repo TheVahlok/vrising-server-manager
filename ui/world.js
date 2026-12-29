@@ -28,14 +28,21 @@ function getRule(game, key) {
     return key.split('.').reduce((value, part) => value?.[part], game);
 }
 
-function loadWorldSettings(id, details) {
+function loadWorldSettings(id, details, preserve = false) {
+    const previous = worldView && worldView.id === id ? worldView : null;
     worldView = { id, game: details.game, preset: details.host.GameSettingsPreset || '',
-        difficulty: details.difficulty || '', installed: details.worldInstalled, error: details.worldError, groups: [] };
-    renderWorldSettings(worldView);
+        difficulty: details.difficulty || '', installed: details.worldInstalled, error: details.worldError,
+        preparing: details.preparing, setupPending: details.setupPending, groups: [],
+        saving: previous?.saving || false };
+    renderWorldSettings(worldView, preserve);
 }
 
-async function renderWorldSettings(view) {
-    worldMessage('');
+async function renderWorldSettings(view, preserve = false) {
+    const active = document.activeElement;
+    const focusId = preserve && active && worldGroups.contains(active) ? active.id : '';
+    const selection = focusId && typeof active.selectionStart === 'number'
+        ? [active.selectionStart, active.selectionEnd] : null;
+    if (!preserve) worldMessage('');
     worldGroups.replaceChildren();
     worldTools.hidden = true;
     worldPreset.hidden = true;
@@ -73,9 +80,14 @@ async function renderWorldSettings(view) {
             view.groups.push({title:group.title, section, rows});
         }
 
-        if (!view.groups.length || (view.customize && !view.installed)) {
+        if (view.preparing || !view.groups.length || (view.customize && !view.installed)) {
             worldGroups.replaceChildren();
-            worldEmpty.textContent = 'Instalá el servidor para cargar los ajustes de su versión.';
+            worldEmpty.hidden = false;
+            worldEmpty.textContent = view.preparing
+                ? 'Las reglas del mundo se habilitarán acá automáticamente al terminar la preparación del servidor.'
+                : (view.setupPending
+                    ? 'La preparación inicial todavía no terminó. Usá Reintentar instalación con SteamCMD para habilitar las reglas.'
+                    : 'Instalá el servidor para cargar los ajustes de su versión.');
             return;
         }
 
@@ -85,6 +97,16 @@ async function renderWorldSettings(view) {
         worldCategory.value = view.groups.some(group => group.title === category) ? category : '';
         worldTools.hidden = false;
         filterWorldSettings(view);
+        worldGroups.inert = Boolean(view.saving);
+        if (focusId) {
+            const next = document.getElementById(focusId);
+            if (next) {
+                next.focus({preventScroll: true});
+                if (selection && typeof next.setSelectionRange === 'function') {
+                    try { next.setSelectionRange(selection[0], selection[1]); } catch {}
+                }
+            }
+        }
     } catch (error) {
         if (view === worldView) worldEmpty.textContent = error.message;
     }
@@ -280,7 +302,7 @@ worldForm.onsubmit = async event => {
             if (worldView === view && selected === view.id) {
                 document.querySelector('#general select[name=GameSettingsPreset]').value = details.host.GameSettingsPreset || '';
                 loadWorldSettings(view.id, details);
-                notice(result.message);
+                notice(result.message, 'success');
             }
         }
     } catch(error) {

@@ -46,10 +46,15 @@
 <button id="backup" data-op="backup">Crear respaldo</button>
 <button id="open-backups" type="button">Abrir carpeta de respaldos</button>
 </div>
+<div class="action-group" role="group" aria-label="Instancia">
+<h2 class="action-group-title">Instancia</h2>
+<button id="move-server" type="button">Mover instalación</button>
+<button id="delete-server" type="button">Eliminar servidor</button>
+</div>
 </div><p id="job" role="status" hidden></p>
 </div>
 <nav class="tabs" id="tabs" aria-label="Secciones del servidor">
-<button data-tab="general">Configuración</button><button data-tab="world">Reglas del mundo</button><button data-tab="players">Jugadores</button><button data-tab="logs">Registros</button>
+<button data-tab="general">Configuración</button><button data-tab="world">Reglas del mundo</button><button data-tab="network">Red y túnel</button><button data-tab="players">Jugadores</button><button data-tab="logs">Registros</button>
 </nav>
 <form id="general" class="panel tab">
 <div class="section-heading"><h2>Configuración del servidor</h2></div>
@@ -75,7 +80,7 @@
 </form>
 <form id="world" class="panel tab" hidden>
 <div class="section-heading"><h2>Reglas del mundo</h2></div>
-<p>Los cambios se aplican al reiniciar el servidor.</p>
+<p>Los cambios se aplican en el próximo inicio del servidor o al reiniciarlo si está activo.</p>
 <p id="world-preset" class="world-preset" hidden></p>
 <div id="world-tools" class="world-tools">
 <div class="world-filters">
@@ -94,6 +99,50 @@
 <p id="world-empty" hidden></p>
 <div id="world-groups"></div>
 </form>
+<section id="network" class="panel tab" hidden>
+<div class="section-heading"><h2>Red, NAT y túnel</h2></div>
+<p class="tunnel-note"><strong>Sugerencia externa opcional: Playit.</strong> El gestor no lo descarga, no lo instala, no crea cuentas ni usa su API. Si ya tenés otro cliente de túnel instalado por vos, configurá su ejecutable abajo.</p>
+
+<h3 class="network-subtitle">Cliente de túnel genérico (sólo tu ejecutable local)</h3>
+<p class="tunnel-note">Procesos en primer plano gestionables: el cliente debe mantenerse como proceso hijo del supervisor. Clientes que se desprenden como servicio de Windows o lanzan procesos independientes y cierran no están soportados por este modo. Se ejecuta sin shell, con los argumentos exactos indicados. El túnel arranca tras iniciar el servidor y se cierra al detenerlo, reiniciarlo o caerse el proceso del servidor; si cerrás el panel con el servidor activo, el túnel sigue activo con él.</p>
+<form id="tunnel-form">
+<div class="checks tunnel-checks"><label><input id="tunnel-enabled" type="checkbox"> Iniciar cliente de túnel con el servidor</label></div>
+<label class="tunnel-field">Ejecutable .exe ya instalado
+<div class="folder"><input id="tunnel-exe" type="text" placeholder="C:\Herramientas\MiTunel.exe" spellcheck="false" autocomplete="off"><button id="tunnel-browse" type="button">Examinar…</button></div>
+</label>
+<label class="tunnel-field">Argumentos explícitos (uno por línea, sin comillas)
+<textarea id="tunnel-args" rows="4" spellcheck="false" placeholder="--local-port&#10;{game_port}"></textarea>
+</label>
+<p class="tunnel-note">Marcadores opcionales reemplazados por instancia: <code>{game_port}</code> y <code>{query_port}</code>. Ejemplo conceptual (ajustá a las opciones reales de tu cliente): <code>--local 127.0.0.1:{game_port}</code>.</p>
+<label class="tunnel-field">Endpoint público manual de respaldo (fallback opcional, host:puerto)
+<input id="tunnel-endpoint" type="text" placeholder="ejemplo.tu-dominio.com:25565" spellcheck="false" autocomplete="off">
+</label>
+<p class="tunnel-note">El gestor nunca adivina endpoint desde STUN. Sólo toma como detectado una línea completa de la salida local del cliente con el formato exacto documentado <code>PUBLIC_UDP_ENDPOINT=host:port</code>. Si no aparece, muestra el fallback manual como tal o informa «No detectado».</p>
+<div class="actions"><button type="submit" class="primary" id="tunnel-save">Guardar configuración del túnel</button></div>
+</form>
+<div class="net-block">
+<h3>Estado del túnel</h3>
+<p id="tunnel-state"></p>
+<p><strong>Endpoint:</strong> <span id="tunnel-live-endpoint"></span></p>
+<p class="tunnel-note" id="tunnel-endpoint-note"></p>
+<details><summary>Registro local del cliente de túnel</summary><pre id="tunnel-log"></pre></details>
+</div>
+
+<h3 class="network-subtitle">Diagnóstico UDP de sólo lectura (bajo pedido)</h3>
+<p class="tunnel-note">Consulta STUN únicamente cuando pulsás Diagnosticar. La comparación con la IP WAN del router es manual (la IP que ingreses acá); no se consulta ni se modifica configuración del router ni del firewall. STUN mide el puerto mapeado de un socket efímero de consulta, no el puerto de juego.</p>
+<form id="network-form" class="tunnel-inline-form">
+<label>IPv4 WAN del router (opcional, manual)<input id="wan-ip" type="text" inputmode="decimal" placeholder="Ej. 100.64.12.3" spellcheck="false" autocomplete="off"></label>
+<button type="submit" class="primary" id="network-run">Diagnosticar ahora (STUN + puertos)</button>
+</form>
+<p id="network-status" role="status" hidden></p>
+<div id="network-results" hidden>
+<div class="net-block"><h3>STUN IPv4 observado</h3><p id="net-stun-text"></p><p class="tunnel-note" id="net-stun-note"></p></div>
+<div class="net-block"><h3>Posible CGNAT / NAT</h3><p id="net-nat-text"></p><p class="tunnel-note" id="net-wan-note"></p></div>
+<div class="net-block"><h3>Verificaciones locales (no prueban acceso público)</h3><p id="net-local-game"></p><p id="net-local-query"></p><p class="tunnel-note" id="net-local-note"></p></div>
+<div class="net-block"><h3>Endpoint del túnel</h3><p id="net-endpoint-text"></p><p class="tunnel-note" id="net-endpoint-ips"></p></div>
+<div class="net-block"><h3>Accesibilidad desde Internet</h3><p id="net-ext-summary"></p><p id="net-ext-game"></p><p id="net-ext-query"></p><div class="inline-controls"><code id="net-a2s-cmd"></code><button id="net-a2s-copy" type="button">Copiar</button></div><p class="tunnel-note" id="net-a2s-note"></p></div>
+</div>
+</section>
 <section id="players" class="panel tab" hidden>
 <div class="summary-title"><div><h2>Jugadores</h2></div><div class="actions">
 <button id="teleport-self" type="button" aria-haspopup="dialog">Ir a un punto del mapa</button>
@@ -126,6 +175,11 @@
 </main></div>
 <dialog id="dialog"><form id="server-form"><h2 id="dialog-title"></h2>
 <label id="create-field">Nombre del servidor<input name="name" maxlength="100"></label>
+<div id="base-folder-field">
+<label for="create-base-folder">Carpeta base de instalación (opcional)</label>
+<div class="folder"><input id="create-base-folder" name="baseFolder" placeholder="Predeterminada (carpeta servers del gestor)" spellcheck="false" autocomplete="off"><button type="button" data-folder="baseFolder" aria-label="Elegir carpeta base de instalación">Examinar…</button></div>
+<p class="tunnel-note" id="create-base-hint">Se crea una subcarpeta propia server-{id} dentro de la carpeta elegida (con el ID que asigna el gestor). Si la dejás vacía se usa la carpeta predeterminada del gestor.</p>
+</div>
 <div id="import-fields">
 <label for="server-root">Carpeta con VRisingServer.exe</label>
 <div class="folder"><input id="server-root" name="root" placeholder="C:\Servidores\Mi servidor"><button type="button" data-folder="root" aria-label="Elegir carpeta de instalación">Examinar…</button></div>
@@ -145,6 +199,37 @@
 <button id="updates-check" type="button">Buscar actualización</button>
 <button id="updates-install" class="primary" type="button" hidden>Instalar actualización</button>
 </div>
+</dialog>
+<dialog id="delete-dialog" aria-labelledby="delete-title">
+<form id="delete-form">
+<h2 id="delete-title">Eliminar servidor</h2>
+<p id="delete-target"></p>
+<p id="delete-impact"></p>
+<label id="delete-files-row" class="delete-files-row" hidden><input id="delete-files" type="checkbox"> Borrar también la instalación y la partida guardadas en disco</label>
+<p id="delete-paths"></p>
+<p class="delete-backups-note">Los respaldos creados desde el gestor están fuera de la instalación y se conservan en todos los casos.</p>
+<progress id="delete-progress" aria-label="Eliminando servidor" hidden></progress>
+<p id="delete-status" role="status" hidden></p>
+<p id="delete-error" role="alert" hidden></p>
+<div class="actions"><button type="button" id="delete-cancel" autofocus>Cancelar</button><button type="submit" id="delete-confirm" class="danger-button">Eliminar servidor</button></div>
+</form>
+</dialog>
+<dialog id="move-dialog" aria-labelledby="move-title">
+<form id="move-form">
+<h2 id="move-title">Mover instalación</h2>
+<p class="tunnel-note">Ubicación actual de la instalación:</p>
+<p id="move-origin" class="move-path"></p>
+<p class="tunnel-note" id="move-origin-data"></p>
+<label for="move-base" class="move-label">Carpeta base de destino (se crea dentro una subcarpeta propia de esta instancia)</label>
+<div class="folder"><input id="move-base" type="text" placeholder="C:\OtraUbicación\Servidores" required spellcheck="false" autocomplete="off"><button type="button" id="move-browse">Examinar…</button></div>
+<p class="tunnel-note" id="move-preview"></p>
+<p id="move-impact" class="move-impact"></p>
+<label class="delete-files-row" id="move-confirm-row"><input id="move-confirm-check" type="checkbox"> Confirmo mover la instalación desde la ubicación actual a la nueva carpeta</label>
+<progress id="move-progress" aria-label="Moviendo instalación" hidden></progress>
+<p id="move-status" role="status" hidden></p>
+<p id="move-error" role="alert" hidden></p>
+<div class="actions"><button type="button" id="move-cancel" autofocus>Cancelar</button><button type="submit" id="move-confirm" class="primary" disabled>Mover instalación</button></div>
+</form>
 </dialog>
 <dialog id="player-dialog" aria-labelledby="player-dialog-title" aria-describedby="player-dialog-description">
 <form id="player-confirm-form">

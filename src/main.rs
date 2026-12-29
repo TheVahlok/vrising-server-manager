@@ -3,9 +3,13 @@
 mod api;
 mod items;
 mod manager;
+mod nat;
 mod players;
 mod process;
 mod rcon;
+mod steamcmd;
+mod tray;
+mod tunnel;
 mod update_install;
 mod updates;
 mod world_settings;
@@ -31,7 +35,7 @@ use windows_sys::Win32::{
     Foundation::{CloseHandle, ERROR_ALREADY_EXISTS, GetLastError, HANDLE},
     System::Threading::CreateMutexW,
     UI::WindowsAndMessaging::{
-        FindWindowW, MB_ICONERROR, MB_ICONINFORMATION, MessageBoxW, SW_RESTORE,
+        FindWindowW, MB_ICONERROR, MB_ICONINFORMATION, MessageBoxW, SW_RESTORE, SW_SHOW,
         SetForegroundWindow, ShowWindow,
     },
 };
@@ -78,9 +82,13 @@ impl Answer {
 enum UiEvent {
     Answer(Answer),
     PickFolder(u64),
+    PickFile(u64),
     InstallUpdate(u64),
     VerifyUpdate,
     UpdatePrepared(u64, Result<update_install::Prepared>),
+    TrayOpen,
+    TrayExit,
+    TrayIconFailed,
 }
 
 struct InstanceLock(HANDLE);
@@ -94,6 +102,52 @@ impl Drop for InstanceLock {
 
 fn main() -> std::process::ExitCode {
     let args: Vec<_> = env::args_os().skip(1).collect();
+    if args.first().is_some_and(|arg| arg == "--tunnel-helper") {
+        let result = args
+            .get(1)
+            .map(PathBuf::from)
+            .ok_or_else(|| io::Error::other("Falta el archivo de sesión del túnel."))
+            .and_then(|spec| {
+                tunnel::helper_main(&spec).map_err(|error| io::Error::other(error.to_string()))
+            });
+        return match result {
+            Ok(()) => std::process::ExitCode::SUCCESS,
+            Err(error) => {
+                use std::io::Write;
+                let _ = writeln!(io::stderr(), "{error}");
+                std::process::ExitCode::FAILURE
+            }
+        };
+    }
+    if args.first().is_some_and(|arg| arg == "--a2s-check") {
+        // Make stdout visible when run directly from cmd/PowerShell (subsystem is windows).
+        unsafe {
+            windows_sys::Win32::System::Console::AttachConsole(0xFFFF_FFFF);
+        }
+        let probe = args
+            .get(1)
+            .and_then(|host| host.to_str())
+            .zip(args.get(2).and_then(|port| port.to_str()))
+            .map(|(host, port)| (host, port.parse::<u16>().unwrap_or(0)))
+            .map(|(host, port)| nat::a2s_info_probe(host, port, std::time::Duration::from_secs(5)));
+        return match probe {
+            Some(Ok(value)) => {
+                println!("{value}");
+                std::process::ExitCode::SUCCESS
+            }
+            Some(Err(error)) => {
+                println!(
+                    "{}",
+                    json!({"scope": "query", "reachable": false, "error": error.to_string(), "message": "No respondió el puerto de consulta (A2S_INFO) desde esta red. Esto no dice nada sobre el puerto de juego."})
+                );
+                std::process::ExitCode::FAILURE
+            }
+            None => {
+                eprintln!("Uso: --a2s-check <host> <queryPort>");
+                std::process::ExitCode::FAILURE
+            }
+        };
+    }
     if args.first().is_some_and(|arg| arg == "--stop-helper") {
         let result = args
             .get(1)
@@ -170,6 +224,7 @@ fn lock_instance() -> Result<Option<InstanceLock>> {
         let window = unsafe { FindWindowW(std::ptr::null(), wide(TITLE).as_ptr()) };
         if !window.is_null() {
             unsafe {
+                ShowWindow(window, SW_SHOW);
                 ShowWindow(window, SW_RESTORE);
                 SetForegroundWindow(window);
             }
@@ -201,6 +256,7 @@ fn run(home: PathBuf, isolated: bool, startup: update_install::Startup) -> Resul
         .with_theme(Some(Theme::Dark))
         .build(&event_loop)?;
     let mut context = WebContext::new(Some(home.join("WebView2")));
+    let tray = tray::TrayIcon::install(event_loop.create_proxy(), window.hinstance() as _).ok();
     let request_proxy = event_loop.create_proxy();
     let request_state = Arc::clone(&state);
     let available = Arc::new(Mutex::new(None::<updates::Update>));
@@ -228,6 +284,10 @@ fn run(home: PathBuf, isolated: bool, startup: update_install::Startup) -> Resul
             };
             if call.path == "pick-folder" {
                 let _ = request_proxy.send_event(UiEvent::PickFolder(call.id));
+                return;
+            }
+            if call.path == "pick-file" {
+                let _ = request_proxy.send_event(UiEvent::PickFile(call.id));
                 return;
             }
             if call.path == "updates/install" {
@@ -286,14 +346,57 @@ fn run(home: PathBuf, isolated: bool, startup: update_install::Startup) -> Resul
                 event: WindowEvent::CloseRequested,
                 ..
             } => {
-                if installing || state.lock().is_ok_and(|manager| !manager.jobs.is_empty()) {
+                if tray.as_ref().is_some_and(|icon| icon.ensure_icon()) {
+                    // Closing (X / Alt+F4) hides the panel; jobs and servers keep running.
+                    if !tray::hide_window(window.hwnd() as _) {
+                        message(
+                            window.hwnd() as _,
+                            "No se pudo ocultar el panel en el área de notificación de Windows.",
+                            MB_ICONINFORMATION,
+                        );
+                    }
+                } else if installing
+                    || state.lock().is_ok_and(|manager| !manager.jobs.is_empty())
+                {
+                    // No tray return path: keep the original guarded-close behavior.
                     message(
                         window.hwnd() as _,
                         "Hay una operación en curso. Esperá a que termine para cerrar el panel.",
                         MB_ICONINFORMATION,
                     );
                 } else {
+                    if let Some(icon) = &tray {
+                        icon.remove();
+                    }
                     *control_flow = ControlFlow::Exit;
+                }
+            }
+            Event::UserEvent(UiEvent::TrayOpen) => {
+                restore_panel(&window);
+            }
+            Event::UserEvent(UiEvent::TrayExit) => {
+                if installing || state.lock().is_ok_and(|manager| !manager.jobs.is_empty()) {
+                    restore_panel(&window);
+                    message(
+                        window.hwnd() as _,
+                        "Hay una operación en curso. Esperá a que termine para cerrar el panel.",
+                        MB_ICONINFORMATION,
+                    );
+                } else {
+                    if let Some(icon) = &tray {
+                        icon.remove();
+                    }
+                    *control_flow = ControlFlow::Exit;
+                }
+            }
+            Event::UserEvent(UiEvent::TrayIconFailed) => {
+                if tray::window_is_hidden(window.hwnd() as _) {
+                    restore_panel(&window);
+                    message(
+                        window.hwnd() as _,
+                        "No se pudo restaurar el icono en el área de notificación de Windows; el panel se mostró de nuevo para que sigas teniendo acceso.",
+                        MB_ICONINFORMATION,
+                    );
                 }
             }
             Event::UserEvent(UiEvent::PickFolder(id)) => {
@@ -301,6 +404,17 @@ fn run(home: PathBuf, isolated: bool, startup: update_install::Startup) -> Resul
                     .set_parent(&window)
                     .set_title("Elegir carpeta")
                     .pick_folder();
+                answer(
+                    &webview,
+                    Answer::new(id, Ok(json!(path.map(|path| manager::display_path(&path))))),
+                );
+            }
+            Event::UserEvent(UiEvent::PickFile(id)) => {
+                let path = rfd::FileDialog::new()
+                    .set_parent(&window)
+                    .set_title("Elegir ejecutable del túnel")
+                    .add_filter("Ejecutable de Windows", &["exe"])
+                    .pick_file();
                 answer(
                     &webview,
                     Answer::new(id, Ok(json!(path.map(|path| manager::display_path(&path))))),
@@ -345,6 +459,10 @@ fn run(home: PathBuf, isolated: bool, startup: update_install::Startup) -> Resul
                 match result {
                     Ok(()) => {
                         answer(&webview, Answer::new(id, Ok(Value::Null)));
+                        if let Some(icon) = &tray {
+                            icon.remove();
+                        }
+                        // Auto-update helper waits for this process to exit before replacing the exe.
                         *control_flow = ControlFlow::Exit;
                     }
                     Err(error) => {
@@ -354,9 +472,19 @@ fn run(home: PathBuf, isolated: bool, startup: update_install::Startup) -> Resul
                 }
             }
             Event::UserEvent(UiEvent::Answer(reply)) => answer(&webview, reply),
+            Event::LoopDestroyed => {
+                if let Some(icon) = &tray {
+                    icon.remove();
+                }
+            }
             _ => {}
         }
     })
+}
+
+fn restore_panel(window: &tao::window::Window) {
+    tray::restore_window(window.hwnd() as _);
+    window.set_focus();
 }
 
 fn ensure_update_idle(state: &State) -> Result<()> {
@@ -366,6 +494,14 @@ fn ensure_update_idle(state: &State) -> Result<()> {
     if !manager.jobs.is_empty() {
         return Err(io::Error::other(
             "Esperá a que termine la operación del servidor y volvé a intentar.",
+        )
+        .into());
+    }
+    // Tunnel helpers run the manager executable image and stay alive with active servers even
+    // if the panel closes; block self-update until they exit cleanly to avoid replacing a busy binary.
+    if manager.has_active_tunnel_helpers() {
+        return Err(io::Error::other(
+            "Hay un cliente de túnel activo que usa este programa. Para instalar la actualización, detené la instancia (eso cierra su túnel; la partida no se borra) y volvé a intentar.",
         )
         .into());
     }
