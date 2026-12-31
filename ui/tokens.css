@@ -69,9 +69,8 @@
 
     --topbar-h: 56px;
     --ctl-h: 62px;
-    --page-max: 1460px;
-    --pad-x: 28px;
-    --edge-x: max(var(--pad-x), calc((100vw - var(--page-max)) / 2));
+    --pad-x: clamp(28px, 2.5vw, 48px);
+    --edge-x: var(--pad-x);
 }
 
 *, *::before, *::after { box-sizing: border-box; min-width: 0; }

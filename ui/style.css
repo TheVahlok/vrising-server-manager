@@ -356,7 +356,7 @@ body.is-maximized .win-edge { display: none; }
     overflow-x: hidden;
     background: radial-gradient(1000px 520px at 88% 0%, var(--bg-glow), transparent 65%), var(--bg);
 }
-.tab { padding: 24px var(--edge-x) 64px; max-width: var(--page-max); margin: 0 auto; width: 100%; }
+.tab { margin: 0; padding: 24px var(--edge-x) 64px; width: 100%; }
 #world { padding: 0 0 64px; max-width: none; }
 .section-block { margin-top: 28px; }
 .section-block:first-child { margin-top: 0; }
@@ -572,7 +572,7 @@ dl.paths dd { margin: 2px 0 6px; }
 #player-manual { margin-top: 24px; padding: 16px 0 0; border-top: 1px solid var(--line); }
 
 /* Reglas del mundo (contratos de world.js) */
-#world > .world-intro { padding: 22px var(--edge-x) 0; max-width: var(--page-max); margin: 0 auto; }
+#world > .world-intro { padding: 22px var(--edge-x) 0; }
 .world-tools {
     position: sticky;
     top: 0;
@@ -584,13 +584,13 @@ dl.paths dd { margin: 2px 0 6px; }
     background: rgba(13, 7, 11, .93);
     backdrop-filter: blur(14px);
 }
-.world-tools-inner { max-width: var(--page-max); margin: 0 auto; }
+.world-tools-inner { width: 100%; }
 .world-filters { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; }
 .world-filters .search { flex: 1 1 250px; max-width: 420px; }
 .world-filters select { flex: 0 1 230px; min-width: 180px; }
 .world-toolbar { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 10px; color: var(--dim); margin-top: 10px; font-size: 12.5px; }
 .world-toolbar button, .world-toolbar button.primary { min-height: 36px; padding: 6px 13px; font-size: 13px; }
-.world-inner { max-width: var(--page-max); margin: 0 auto; padding: 0 var(--edge-x); }
+.world-inner { padding: 0 var(--edge-x); }
 #world-preset { margin-bottom: 12px; color: var(--dim); }
 #world-status { color: var(--danger); background: var(--danger-bg); border: 1px solid var(--danger-line); padding: 10px 12px; margin-bottom: 12px; }
 #world-empty { color: var(--dim); padding: 16px 0; }
@@ -740,6 +740,15 @@ dialog p { color: var(--dim); font-size: 13px; line-height: 1.5; overflow-wrap: 
 .teleport-map-controls label { flex: 1 1 220px; }
 #teleport-point { flex: 1 1 160px; }
 
+@media (min-width: 1500px) {
+    #overview #as-form { max-width: 920px; }
+    #general .form-grid { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+    #network > .split { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+    #player-manual .form-grid { max-width: 820px; }
+}
+@media (min-width: 1700px) {
+    .shortcut-grid { grid-template-columns: repeat(4, minmax(0, 1fr)); }
+}
 @media (max-width: 1180px) {
     .switch-label { display: none; }
     .brand small { display: none; }
