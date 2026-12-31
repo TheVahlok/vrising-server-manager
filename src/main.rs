@@ -1,6 +1,7 @@
 #![windows_subsystem = "windows"]
 
 mod api;
+mod auto_shutdown;
 mod items;
 mod manager;
 mod nat;
@@ -35,8 +36,9 @@ use windows_sys::Win32::{
     Foundation::{CloseHandle, ERROR_ALREADY_EXISTS, GetLastError, HANDLE},
     System::Threading::CreateMutexW,
     UI::WindowsAndMessaging::{
-        FindWindowW, MB_ICONERROR, MB_ICONINFORMATION, MessageBoxW, SW_RESTORE, SW_SHOW,
-        SetForegroundWindow, ShowWindow,
+        FindWindowW, IDYES, MB_DEFBUTTON2, MB_ICONERROR, MB_ICONINFORMATION, MB_ICONWARNING,
+        MB_SETFOREGROUND, MB_YESNO, MessageBoxW, SW_RESTORE, SW_SHOW, SetForegroundWindow,
+        ShowWindow,
     },
 };
 use wry::{
@@ -246,6 +248,7 @@ fn run(home: PathBuf, isolated: bool, startup: update_install::Startup) -> Resul
         Some(lock)
     };
     let state: State = Arc::new(Mutex::new(Manager::open(home.clone())?));
+    auto_shutdown::spawn_scheduler(Arc::clone(&state));
     let event_loop = EventLoopBuilder::<UiEvent>::with_user_event().build();
     const APP_ICON: u16 = 1;
     let window = WindowBuilder::new()
@@ -400,7 +403,7 @@ fn run(home: PathBuf, isolated: bool, startup: update_install::Startup) -> Resul
                         "Hay una operación en curso. Esperá a que termine para cerrar el panel.",
                         MB_ICONINFORMATION,
                     );
-                } else {
+                } else if confirm_exit_with_auto_shutdown(&window, &state) {
                     if let Some(icon) = &tray {
                         icon.remove();
                     }
@@ -558,11 +561,46 @@ fn request_close(
             "Hay una operación en curso. Esperá a que termine para cerrar el panel.",
             MB_ICONINFORMATION,
         );
-    } else {
+    } else if confirm_exit_with_auto_shutdown(window, state) {
         if let Some(icon) = tray {
             icon.remove();
         }
         *control_flow = ControlFlow::Exit;
+    }
+}
+
+/// Returns true when the process may exit now. If an auto-shutdown is pending, asks for
+/// explicit confirmation explaining that exiting cancels it and letting the user cancel exit.
+fn confirm_exit_with_auto_shutdown(window: &tao::window::Window, state: &State) -> bool {
+    let pending = state
+        .lock()
+        .map(|manager| manager.has_pending_auto_shutdowns())
+        .unwrap_or(false);
+    if !pending {
+        return true;
+    }
+    restore_panel(window);
+    let answer = unsafe {
+        MessageBoxW(
+            window.hwnd() as _,
+            wide(
+                "Hay un apagado automático programado.\n\n\
+                Si salís del gestor ahora, ese apagado se cancelará y el servidor seguirá encendido. \
+                (Con la X de la ventana el gestor sólo se oculta en la bandeja y el apagado se cumple igual.)\n\n\
+                ¿Querés cancelar el apagado automático y salir del gestor?\n\n\
+                Sí = cancelar el apagado y salir.\n\
+                No = no salir y mantener el apagado programado.",
+            )
+            .as_ptr(),
+            wide(TITLE).as_ptr(),
+            MB_YESNO | MB_ICONWARNING | MB_DEFBUTTON2 | MB_SETFOREGROUND,
+        )
+    };
+    if answer == IDYES {
+        auto_shutdown::cancel_all_for_exit(state);
+        true
+    } else {
+        false
     }
 }
 
@@ -573,6 +611,12 @@ fn ensure_update_idle(state: &State) -> Result<()> {
     if !manager.jobs.is_empty() {
         return Err(io::Error::other(
             "Esperá a que termine la operación del servidor y volvé a intentar.",
+        )
+        .into());
+    }
+    if manager.has_pending_auto_shutdowns() {
+        return Err(io::Error::other(
+            "Hay un apagado automático programado. Cancelalo antes de instalar la actualización del gestor para que no quede sin efecto.",
         )
         .into());
     }

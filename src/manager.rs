@@ -1,8 +1,8 @@
-use crate::{items, players, process, rcon, steamcmd, tunnel, world_settings};
+use crate::{auto_shutdown, items, players, process, rcon, steamcmd, tunnel, world_settings};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use std::{
-    collections::{BTreeSet, HashMap},
+    collections::{BTreeMap, BTreeSet, HashMap},
     fs,
     io::{self, Read, Seek, SeekFrom, Write},
     net::{TcpListener, UdpSocket},
@@ -15,7 +15,7 @@ use std::{
 };
 
 pub type Result<T> = std::result::Result<T, Box<dyn std::error::Error + Send + Sync>>;
-const HOST: &str = "ServerHostSettings.json";
+pub(crate) const HOST: &str = "ServerHostSettings.json";
 const GAME: &str = "ServerGameSettings.json";
 const ADMIN_LIST: &str = "adminlist.txt";
 const BAN_LIST: &str = "banlist.txt";
@@ -87,7 +87,7 @@ pub struct ServerMessage {
 
 pub struct Manager {
     pub home: PathBuf,
-    servers: Vec<Server>,
+    pub(crate) servers: Vec<Server>,
     last_id: u64,
     message_seq: u64,
     pub jobs: HashMap<u64, ActiveJob>,
@@ -95,6 +95,10 @@ pub struct Manager {
     startup_logs: HashMap<u64, StartupLog>,
     pub tunnels: Arc<Mutex<tunnel::TunnelRegistry>>,
     move_sources: Vec<PathBuf>,
+    pub(crate) auto_shutdowns: BTreeMap<u64, auto_shutdown::Entry>,
+    pub(crate) auto_shutdown_inflight: BTreeSet<u64>,
+    pub(crate) rcon_health: HashMap<u64, auto_shutdown::RconHealth>,
+    pub(crate) rcon_check_inflight: BTreeSet<u64>,
 }
 
 struct StartupLog {
@@ -192,6 +196,12 @@ impl Manager {
         let last_id = seq_value.max(servers.iter().map(|server| server.id).max().unwrap_or(0));
         let mut tunnel_registry = tunnel::TunnelRegistry::open(&home);
         let _ = tunnel_registry.reconcile();
+        let mut auto_shutdowns = auto_shutdown::load_entries(&home);
+        let before_prune = auto_shutdowns.len();
+        auto_shutdowns.retain(|id, _| servers.iter().any(|server| server.id == *id));
+        if auto_shutdowns.len() != before_prune {
+            let _ = auto_shutdown::persist_entries(&home, &auto_shutdowns);
+        }
         Ok(Self {
             home,
             servers,
@@ -202,6 +212,10 @@ impl Manager {
             startup_logs: HashMap::new(),
             tunnels: Arc::new(Mutex::new(tunnel_registry)),
             move_sources: Vec::new(),
+            auto_shutdowns,
+            auto_shutdown_inflight: BTreeSet::new(),
+            rcon_health: HashMap::new(),
+            rcon_check_inflight: BTreeSet::new(),
         })
     }
 
@@ -216,7 +230,7 @@ impl Manager {
             .ok()
     }
 
-    fn pid(&self, server: &Server) -> Option<u32> {
+    pub(crate) fn pid(&self, server: &Server) -> Option<u32> {
         let pid = self.recorded_pid(server)?;
         process::server_process(pid, &server.executable()).then_some(pid)
     }
@@ -283,6 +297,12 @@ impl Manager {
         }
         self.messages.remove(&id);
         self.startup_logs.remove(&id);
+        self.auto_shutdown_inflight.remove(&id);
+        self.rcon_health.remove(&id);
+        self.rcon_check_inflight.remove(&id);
+        if self.auto_shutdowns.remove(&id).is_some() {
+            let _ = auto_shutdown::persist_entries(&self.home, &self.auto_shutdowns);
+        }
         let _ = fs::remove_file(self.home.join(format!("{id}.pid")));
         let _ = fs::remove_file(self.home.join(format!("{id}.items-session")));
     }
@@ -514,6 +534,11 @@ impl Manager {
     }
 
     pub fn begin_job(&mut self, job: &Job) {
+        // A manual job (stop, restart, install, etc.) supersedes any pending auto-shutdown.
+        if self.auto_shutdowns.remove(&job.id()).is_some() {
+            let _ = auto_shutdown::persist_entries(&self.home, &self.auto_shutdowns);
+        }
+        self.rcon_health.remove(&job.id());
         self.jobs.insert(
             job.id(),
             ActiveJob {
@@ -807,6 +832,11 @@ impl Manager {
                 }
             };
             let (last_backup_ms, backup_count) = backup_summary(&self.home, server.id);
+            let rcon_health = auto_shutdown::rcon_health_info(
+                self.rcon_health.get(&server.id),
+                session,
+                self.rcon_check_inflight.contains(&server.id),
+            );
             result.push(json!({
                 "id":server.id, "name":host["Name"].as_str().unwrap_or(&server.label),
                 "root":display_path(&server.root), "data":display_path(&server.data),
@@ -817,7 +847,9 @@ impl Manager {
                 "steamJob":steam_busy, "job":self.jobs.get(&server.id).map(|job| &job.label),
                 "message":self.messages.get(&server.id).map(|notice| &notice.text),
                 "messageKind":self.messages.get(&server.id).map(|notice| notice.kind),
-                "messageSeq":self.messages.get(&server.id).map(|notice| notice.seq)
+                "messageSeq":self.messages.get(&server.id).map(|notice| notice.seq),
+                "autoShutdown":auto_shutdown::entry_info(&self.auto_shutdowns.get(&server.id), self.auto_shutdown_inflight.contains(&server.id)),
+                "rconHealth":rcon_health
             }));
         }
         Value::Array(result)
@@ -985,7 +1017,7 @@ impl Manager {
         }))
     }
 
-    fn idle(&self, server: &Server) -> Result<()> {
+    pub(crate) fn idle(&self, server: &Server) -> Result<()> {
         if self.jobs.contains_key(&server.id) {
             return Err(invalid("Ya hay una operación en curso."));
         }

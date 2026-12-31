@@ -50,6 +50,9 @@ fn main() {
     }
     println!("cargo:rerun-if-env-changed=DOTNET");
     let destination = out_dir.join("items");
+    // Force deterministic Roslyn compilation: otherwise identical Plugin.cs builds in different
+    // Cargo OUT_DIR folders (cargo test vs cargo build vs release) embed differing build metadata
+    // and produce distinct DLL hashes, which makes the byte-level plugin updater loop and fail.
     let result = Command::new(env::var_os("DOTNET").unwrap_or_else(|| "dotnet".into()))
         .arg("build")
         .arg(source.join("Items.csproj"))
@@ -58,9 +61,11 @@ fn main() {
             "Release",
             "--nologo",
             "-p:RestoreLockedMode=true",
+            "-p:Deterministic=true",
+            "--no-incremental",
             "--artifacts-path",
         ])
-        .arg(destination)
+        .arg(&destination)
         .status()
         .expect("Install the .NET 8 SDK to build the V Rising inventory plugin.");
     assert!(

@@ -136,6 +136,79 @@
                             </div>
                         </section>
 
+                        <section class="section-block" id="as-section" aria-label="Apagado automático">
+                            <div class="section-head">
+                                <div><h2>Apagado automático</h2><p>Programá el cierre con guardado de la partida. Se avisa a los jugadores al configurarlo y con un recordatorio 5 minutos antes.</p></div>
+                                <span class="tag crimson" id="as-tag" hidden>Programado</span>
+                            </div>
+
+                            <div id="as-active" class="banner as-active-box" hidden>
+                                <strong class="as-banner-title" id="as-active-title">Apagado automático programado</strong>
+                                <p id="as-active-when"></p>
+                                <p class="as-steps" id="as-active-steps"></p>
+                                <p class="as-note" id="as-active-note" hidden></p>
+                                <div class="inline-buttons">
+                                    <button id="as-cancel" type="button" class="btn-outline-danger">Cancelar apagado automático</button>
+                                </div>
+                            </div>
+
+                            <div id="as-rcon-panel" class="as-rcon-box" hidden>
+                                <div class="banner warn" id="as-rcon-banner">
+                                    <strong class="as-banner-title" id="as-rcon-title">Comprobando RCON</strong>
+                                    <p id="as-rcon-text"></p>
+                                </div>
+                                <div class="inline-buttons">
+                                    <button id="as-rcon-fix" type="button" class="primary" hidden>Corregir RCON</button>
+                                    <button id="as-rcon-check" type="button">Comprobar RCON</button>
+                                </div>
+                                <div class="as-help" id="as-rcon-help" hidden>
+                                    <h3>Qué hace falta, en palabras simples</h3>
+                                    <p>El gestor y el servidor se hablan dentro de esta misma computadora por un canal interno llamado RCON. Para mandar mensajes a los jugadores, ese canal tiene que estar encendido cuando arranca el servidor, funcionar sólo dentro de esta PC y aceptar la contraseña guardada.</p>
+                                    <p>Si preferís revisarlo vos (o sigue fallando después de corregirlo):</p>
+                                    <ol>
+                                        <li>Cerrá el servidor y volvé a iniciarlo desde este gestor. Si lo abriste con otro programa o script, ese programa puede estar usando otros ajustes.</li>
+                                        <li>Revisá el antivirus y el firewall de Windows: no deben bloquear la comunicación interna de <code>VRisingServer.exe</code>.</li>
+                                        <li>Si usás comandos o variables de entorno propios para abrir el servidor, que no pisen RCON (por ejemplo <code>VR_RCON_ENABLED</code> o <code>-rconEnabled</code>).</li>
+                                        <li>Mirá <button type="button" class="fact-link btn-quiet btn-sm as-inline-link" data-jump-tab="logs">Registros → Servidor</button> buscando líneas de RCON al final del inicio.</li>
+                                    </ol>
+                                </div>
+                            </div>
+
+                            <div id="as-stopped-note" class="banner" hidden>
+                                <p id="as-stopped-text"></p>
+                            </div>
+
+                            <form id="as-form" novalidate hidden>
+                                <div class="as-form-label">Modalidad de apagado</div>
+                                <div class="seg as-mode-seg" role="group" aria-label="Modalidad de apagado">
+                                    <button type="button" data-as-mode="clock" aria-pressed="true">A hora del reloj</button>
+                                    <button type="button" data-as-mode="countdown" aria-pressed="false">En horas y minutos</button>
+                                </div>
+
+                                <div id="as-clock-fields" class="as-mode-fields">
+                                    <div class="as-clock-grid">
+                                        <label class="field-group"><span class="field-label">Hora de apagado</span><input id="as-time" type="time" value="23:00" min="00:00" max="23:59" step="60"></label>
+                                        <label class="as-repeat-check"><input id="as-repeat" type="checkbox"> <span>Repetir todos los días</span></label>
+                                    </div>
+                                    <p class="tunnel-note">Si la hora de hoy ya pasó, se programa para mañana. Con «Repetir todos los días» queda activo a esa hora cada día.</p>
+                                </div>
+
+                                <div id="as-countdown-fields" class="as-mode-fields" hidden>
+                                    <div class="as-duration-grid">
+                                        <label class="field-group"><span class="field-label">Horas</span><input id="as-hours" type="number" min="0" max="720" step="1" value="1" inputmode="numeric"></label>
+                                        <label class="field-group"><span class="field-label">Minutos</span><input id="as-minutes" type="number" min="0" max="59" step="1" value="0" inputmode="numeric"></label>
+                                    </div>
+                                    <p class="tunnel-note">Contando desde ahora (máximo 30 días). En esta modalidad no se repite solo.</p>
+                                </div>
+
+                                <p id="as-preview" class="as-preview" role="status"></p>
+                                <p class="tunnel-note">Al llegar la hora el servidor guarda la partida y se apaga de forma controlada (nunca forzado); no se reinicia solo. Si programás 5 minutos o menos, sólo se envía el aviso inicial.</p>
+                                <div class="inline-buttons">
+                                    <button type="submit" id="as-submit" class="primary">Programar apagado</button>
+                                </div>
+                            </form>
+                        </section>
+
                         <section class="section-block">
                             <div class="section-head"><div><h2>Herramientas de administración</h2><p>Acciones rápidas sobre jugadores y mundo, sin escribir comandos a mano.</p></div></div>
                             <div class="shortcut-grid">
@@ -195,6 +268,7 @@
                             <div class="fact-row"><dt>Último respaldo</dt><dd id="fact-last-backup">—</dd></div>
                             <div class="fact-row"><dt>Respaldos guardados</dt><dd id="fact-backup-count">—</dd></div>
                             <div class="fact-row"><dt>Túnel</dt><dd><button type="button" class="fact-link btn-quiet btn-sm" data-jump-tab="network">Configurar →</button></dd></div>
+                            <div class="fact-row"><dt>Apagado automático</dt><dd id="fact-autoshutdown">—</dd></div>
                             <div class="fact-row"><dt>Gestor</dt><dd class="mono" id="fact-version">0.6.0</dd></div>
                         </dl>
                     </aside>
@@ -458,6 +532,41 @@
             <p id="move-error" class="copy-status" role="alert" hidden></p>
         </div>
         <div class="dlg-foot actions"><button type="button" id="move-cancel" autofocus>Cancelar</button><button type="submit" id="move-confirm" class="primary" disabled>Mover instalación</button></div>
+    </form>
+</dialog>
+
+<dialog id="as-dialog" aria-labelledby="as-dialog-title">
+    <form id="as-confirm-form" novalidate>
+        <div class="dlg-head"><h2 id="as-dialog-title">Programar apagado automático</h2></div>
+        <div class="dlg-body">
+            <p id="as-confirm-target" class="target-strong"></p>
+            <p id="as-confirm-impact" class="impact-text"></p>
+            <progress id="as-confirm-progress" aria-label="Programando apagado automático" hidden></progress>
+            <p id="as-confirm-status" class="copy-status" role="status" hidden></p>
+            <p id="as-confirm-error" class="copy-status error" role="alert" hidden></p>
+        </div>
+        <div class="dlg-foot actions">
+            <button type="button" id="as-confirm-cancel" autofocus>Cancelar</button>
+            <button type="submit" id="as-confirm-submit" class="primary">Avisar y programar</button>
+        </div>
+    </form>
+</dialog>
+
+<dialog id="rcon-fix-dialog" aria-labelledby="rcon-fix-title">
+    <form id="rcon-fix-form" novalidate>
+        <div class="dlg-head"><h2 id="rcon-fix-title">Activar RCON con reinicio</h2></div>
+        <div class="dlg-body">
+            <p id="rcon-fix-target" class="target-strong"></p>
+            <p id="rcon-fix-impact" class="impact-text"></p>
+            <p class="tunnel-note">Si cancelás, el servidor sigue funcionando como está y el RCON corregido en disco se aplicará recién en el próximo reinicio que hagas.</p>
+            <progress id="rcon-fix-progress" aria-label="Aplicando corrección de RCON" hidden></progress>
+            <p id="rcon-fix-status" class="copy-status" role="status" hidden></p>
+            <p id="rcon-fix-error" class="copy-status error" role="alert" hidden></p>
+        </div>
+        <div class="dlg-foot actions">
+            <button type="button" id="rcon-fix-cancel" autofocus>Cancelar</button>
+            <button type="submit" id="rcon-fix-submit" class="primary">Guardar partida y reiniciar</button>
+        </div>
     </form>
 </dialog>
 
