@@ -8,11 +8,19 @@ use std::{
     thread,
     time::{Duration, Instant, SystemTime, UNIX_EPOCH},
 };
+use windows_sys::Win32::Security::Cryptography::{BCRYPT_SHA256_ALG_HANDLE, BCryptHash};
 
 const PLUGIN: &str = "BepInEx/plugins/VRisingManager.Items.dll";
-const PREVIOUS_PLUGIN_HASHES: [&str; 2] = [
+const PROVENANCE: &str = "BepInEx/plugins/VRisingManager.Items.provenance.json";
+const PROVENANCE_FORMAT: &str = "vrmanager-plugin-provenance";
+// Known plugin builds produced by the manager's build pipeline (CI builds and deterministic
+// local builds of Plugin.cs). Unlisted local builds from this manager are recognized through
+// the provenance receipt written whenever this manager installs the plugin.
+const PREVIOUS_PLUGIN_HASHES: [&str; 4] = [
     "d8d7780f403ffe52ef60b5a6b1bbd3e6844baa28ca7d8fd6ed894c1193ade996",
     "b4492a033cdf059c96b0bcdb14aad287da8b94da8b93147c2ed0d863a7ad0895",
+    "022e06a113a5815f89361f10d28c6e85fdc8891be2a30967c44c43b02ae14553",
+    "ee3c86dcdef48c883168d4b64dec1a98e5508224b7e6f1327344d96be64d653d",
 ];
 const HEARTBEAT_MAX_AGE: Duration = Duration::from_secs(5);
 const DELIVERY_TIMEOUT: Duration = Duration::from_secs(12);
@@ -46,31 +54,82 @@ pub fn current(root: &Path) -> bool {
     fs::read(root.join(PLUGIN)).is_ok_and(|bytes| bytes == PLUGIN_BYTES)
 }
 
+fn sha256_hex(bytes: &[u8]) -> io::Result<String> {
+    let mut digest = [0u8; 32];
+    let len = u32::try_from(bytes.len())
+        .map_err(|_| io::Error::other("El archivo del complemento es demasiado grande."))?;
+    let status = unsafe {
+        BCryptHash(
+            BCRYPT_SHA256_ALG_HANDLE,
+            std::ptr::null(),
+            0,
+            bytes.as_ptr(),
+            len,
+            digest.as_mut_ptr(),
+            digest.len() as u32,
+        )
+    };
+    if status != 0 {
+        return Err(io::Error::other(
+            "Windows no pudo calcular la huella SHA-256 del complemento.",
+        ));
+    }
+    Ok(digest.iter().map(|byte| format!("{byte:02x}")).collect())
+}
+
+fn provenance_path(root: &Path) -> PathBuf {
+    root.join(PROVENANCE)
+}
+
+fn write_provenance_for_hash(root: &Path, hash: &str) -> Result<()> {
+    let target = provenance_path(root);
+    if let Some(parent) = target.parent() {
+        fs::create_dir_all(parent)?;
+    }
+    let staged = target.with_extension(format!("json.{}.tmp", rcon::password()?));
+    let payload = json!({"format": PROVENANCE_FORMAT, "sha256": hash});
+    fs::write(&staged, serde_json::to_vec(&payload)?)?;
+    if let Err(error) = fs::rename(&staged, &target) {
+        let _ = fs::remove_file(staged);
+        return Err(error.into());
+    }
+    Ok(())
+}
+
+fn record_provenance(root: &Path) -> Result<()> {
+    let hash = sha256_hex(PLUGIN_BYTES)?;
+    write_provenance_for_hash(root, &hash)
+}
+
+fn matches_recorded_provenance(root: &Path, installed_hash: &str) -> bool {
+    let Ok(raw) = fs::read_to_string(provenance_path(root)) else {
+        return false;
+    };
+    let Ok(value) = serde_json::from_str::<Value>(&raw) else {
+        return false;
+    };
+    value["format"] == PROVENANCE_FORMAT
+        && value["sha256"]
+            .as_str()
+            .is_some_and(|hash| hash.eq_ignore_ascii_case(installed_hash))
+}
+
 pub fn check_upgrade(root: &Path) -> Result<()> {
     if !installed(root) || current(root) {
         return Ok(());
     }
-    let output = updates::powershell()?
-        .env_remove("PSModulePath")
-        .args([
-            "-NoProfile",
-            "-NonInteractive",
-            "-Command",
-            "(Get-FileHash -LiteralPath $env:VRMANAGER_ITEMS_PLUGIN -Algorithm SHA256).Hash",
-        ])
-        .env("VRMANAGER_ITEMS_PLUGIN", root.join(PLUGIN))
-        .output()?;
-    if output.status.success()
-        && PREVIOUS_PLUGIN_HASHES.iter().any(|hash| {
-            String::from_utf8_lossy(&output.stdout)
-                .trim()
-                .eq_ignore_ascii_case(hash)
-        })
-    {
+    // Native in-memory SHA-256: instant and never depends on spawning PowerShell.
+    let installed_hash = sha256_hex(&fs::read(root.join(PLUGIN))?)?;
+    let known_build = PREVIOUS_PLUGIN_HASHES
+        .iter()
+        .any(|hash| hash.eq_ignore_ascii_case(&installed_hash));
+    // Provenance also covers local builds compiled with another SDK version: they are allowed
+    // only if the file on disk still matches byte-for-byte what a previous manager installed.
+    if known_build || matches_recorded_provenance(root, &installed_hash) {
         return Ok(());
     }
     Err(io::Error::other(
-        "El archivo del complemento no coincide con la versión anterior del gestor.",
+        "El archivo del complemento no coincide con una versión instalada por el gestor.",
     )
     .into())
 }
@@ -95,6 +154,8 @@ pub fn install(root: &Path) -> Result<()> {
         return Err(io::Error::other("BepInEx está desactivado en esta instalación.").into());
     }
     if current(root) {
+        // Heal provenance receipt on already-current installs (best-effort).
+        let _ = record_provenance(root);
         return Ok(());
     }
     check_upgrade(root)?;
@@ -108,6 +169,7 @@ pub fn install(root: &Path) -> Result<()> {
         let _ = fs::remove_file(staged);
     }
     installed?;
+    let _ = record_provenance(root);
     Ok(())
 }
 
@@ -429,6 +491,59 @@ mod tests {
             fs::write(root.join(PLUGIN), b"other-plugin")?;
             assert!(install(&root).is_err());
             assert_eq!(fs::read(root.join(PLUGIN))?, b"other-plugin");
+            Ok(())
+        })();
+        fs::remove_dir_all(root)?;
+        result
+    }
+
+    #[test]
+    fn sha256_native_matches_reference_vector() {
+        assert_eq!(
+            sha256_hex(b"abc").unwrap(),
+            "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"
+        );
+        assert_eq!(
+            sha256_hex(b"").unwrap(),
+            "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+        );
+    }
+
+    #[test]
+    fn manager_installed_local_build_upgrades_without_loop_and_tampering_is_blocked() -> Result<()>
+    {
+        let root = std::env::temp_dir().join(format!("vrmanager-items-prov-{}", rcon::password()?));
+        fs::create_dir_all(root.join("BepInEx/core"))?;
+        fs::create_dir_all(root.join("BepInEx/plugins"))?;
+        fs::write(root.join("winhttp.dll"), b"loader")?;
+        fs::write(root.join("doorstop_config.ini"), b"enabled=true")?;
+        fs::write(root.join("BepInEx/core/BepInEx.Unity.IL2CPP.dll"), b"core")?;
+
+        let result = (|| -> Result<()> {
+            // A local build with different metadata bytes and NO receipt is not blindly trusted.
+            let mut local_build = PLUGIN_BYTES.to_vec();
+            local_build[100] ^= 0x5A;
+            let target = root.join(PLUGIN);
+            fs::write(&target, &local_build)?;
+            assert!(install(&root).is_err());
+            assert_eq!(fs::read(&target)?, local_build);
+
+            // Once recorded as installed by the manager (matching its exact hash), it updates cleanly.
+            let local_hash = sha256_hex(&local_build)?;
+            write_provenance_for_hash(&root, &local_hash)?;
+            install(&root)?;
+            assert!(current(&root));
+            assert!(provenance_path(&root).is_file());
+            // Second install is a no-op (no repeated upgrade attempts).
+            install(&root)?;
+            assert!(current(&root));
+
+            // If someone replaces or tampers the file on disk afterwards, receipt no longer matches.
+            let mut tampered = PLUGIN_BYTES.to_vec();
+            tampered[200] ^= 0x11;
+            fs::write(&target, &tampered)?;
+            assert!(install(&root).is_err());
+            assert_eq!(fs::read(&target)?, tampered);
             Ok(())
         })();
         fs::remove_dir_all(root)?;

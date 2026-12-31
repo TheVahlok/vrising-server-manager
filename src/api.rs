@@ -1,4 +1,5 @@
 use crate::{
+    auto_shutdown,
     manager::{Job, Manager, Result},
     nat,
 };
@@ -68,6 +69,50 @@ pub fn dispatch(state: &State, method: &str, route: &str, input: Value) -> Resul
         && let ["api", "servers", id, "network-check"] = tokens.as_slice()
     {
         return network_check(state, id.parse()?, &input);
+    }
+    if method == "POST"
+        && let ["api", "servers", id, "auto-shutdown"] = tokens.as_slice()
+    {
+        return auto_shutdown::schedule(state, id.parse()?, &input);
+    }
+    if method == "POST"
+        && let ["api", "servers", id, "auto-shutdown-cancel"] = tokens.as_slice()
+    {
+        return auto_shutdown::cancel(state, id.parse()?);
+    }
+    if method == "POST"
+        && let ["api", "servers", id, "rcon-check"] = tokens.as_slice()
+    {
+        return auto_shutdown::check_rcon_now(state, id.parse()?);
+    }
+    if method == "POST"
+        && let ["api", "servers", id, "rcon-fix"] = tokens.as_slice()
+    {
+        let id: u64 = id.parse()?;
+        if input["confirmed"] != true {
+            // First re-check live: if RCON already recovered (e.g. startup finished), never restart.
+            let live = auto_shutdown::check_rcon_now(state, id)?;
+            if live["state"] == "ok" {
+                return Ok(json!({
+                    "alreadyOk": true,
+                    "message": "RCON ya está respondiendo correctamente. No hizo falta reiniciar."
+                }));
+            }
+        }
+        let mut manager = state
+            .lock()
+            .map_err(|_| io::Error::other("Reiniciá el panel."))?;
+        return match auto_shutdown::prepare_rcon_fix(&mut manager, id, input["confirmed"] == true)?
+        {
+            auto_shutdown::RconFixOutcome::Done(value) => Ok(value),
+            auto_shutdown::RconFixOutcome::Restart(job) => {
+                spawn_job(state, &mut manager, job);
+                Ok(json!({
+                    "restarting": true,
+                    "message": "Ya corregimos RCON y estamos reiniciando el servidor con guardado. Cuando termine de volver y RCON responda, se habilita el apagado automático solo."
+                }))
+            }
+        };
     }
     let mut manager = state
         .lock()
