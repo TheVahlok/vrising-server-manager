@@ -68,10 +68,10 @@ impl MoveAction {
     }
 
     fn run_inner(&self, state: &Arc<Mutex<Manager>>) -> Result<Value> {
-        if self.same_drive {
-            if let Some(done) = self.try_same_volume(state)? {
-                return Ok(done);
-            }
+        if self.same_drive
+            && let Some(done) = self.try_same_volume(state)?
+        {
+            return Ok(done);
         }
         self.cross_volume_move(state)
     }
@@ -323,7 +323,7 @@ impl MoveAction {
             };
             (|| -> Result<(PathBuf, PathBuf, String)> {
                 if self.old_root == self.new_root || running_now(&self.home, &proof) {
-                    return Err(invalid("La instancia está activa en la carpeta origen.").into());
+                    return Err(invalid("La instancia está activa en la carpeta origen."));
                 }
                 reparse_free_dir(&self.old_root, true)?;
                 let parent = self
@@ -346,7 +346,7 @@ impl MoveAction {
                 let source_staging = clean_parent.join(&staging_name);
                 match fs::symlink_metadata(&source_staging) {
                     Err(error) if error.kind() == io::ErrorKind::NotFound => {}
-                    _ => return Err(invalid("Ya existe la carpeta temporal de origen.").into()),
+                    _ => return Err(invalid("Ya existe la carpeta temporal de origen.")),
                 }
                 fs::rename(&self.old_root, &source_staging)?;
                 Ok((source_staging, clean_parent, staging_name))

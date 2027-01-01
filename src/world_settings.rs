@@ -1,7 +1,7 @@
 use crate::manager::Result;
 use serde::Deserialize;
 use serde_json::Value;
-use std::{collections::HashMap, io, sync::LazyLock};
+use std::{collections::HashMap, sync::LazyLock};
 
 #[derive(Deserialize)]
 #[serde(rename_all = "lowercase")]
@@ -41,8 +41,8 @@ static RULES: LazyLock<HashMap<String, Rule>> = LazyLock::new(|| {
         .collect()
 });
 
-fn invalid(message: String) -> Box<dyn std::error::Error + Send + Sync> {
-    io::Error::other(message).into()
+fn invalid(message: String) -> crate::manager::ManagerError {
+    crate::manager::ManagerError::Invalid(message)
 }
 
 pub fn preserve_advanced(base: &mut Value, old: Value, preset: &Value) {

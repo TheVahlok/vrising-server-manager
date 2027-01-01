@@ -58,27 +58,27 @@ impl Manager {
                 json!({"id":id, "player":player})
             })
             .collect::<Vec<_>>();
-        let delivery = if busy || state == "unknown" || !server.executable().is_file() {
-            "unavailable"
-        } else if server.setup_pending {
-            "unavailable"
-        } else if !items::installed(&server.root) {
-            "setup"
-        } else if !items::current(&server.root) {
-            "upgrade"
-        } else if let Some(pid) = pid {
-            if items::running_session(&self.home, id, pid).is_some() {
-                "ready"
-            } else if process::server_started_at(pid, &server.executable())
-                .is_some_and(startup_timed_out)
+        let delivery =
+            if busy || state == "unknown" || !server.executable().is_file() || server.setup_pending
             {
-                "failed"
+                "unavailable"
+            } else if !items::installed(&server.root) {
+                "setup"
+            } else if !items::current(&server.root) {
+                "upgrade"
+            } else if let Some(pid) = pid {
+                if items::running_session(&self.home, id, pid).is_some() {
+                    "ready"
+                } else if process::server_started_at(pid, &server.executable())
+                    .is_some_and(startup_timed_out)
+                {
+                    "failed"
+                } else {
+                    "waiting"
+                }
             } else {
-                "waiting"
-            }
-        } else {
-            "stopped"
-        };
+                "stopped"
+            };
         Ok(json!({"players":players, "state":state, "coverage":coverage, "delivery":delivery}))
     }
 

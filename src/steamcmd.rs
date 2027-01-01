@@ -253,9 +253,9 @@ fn note(log: &mut File, text: &str) -> io::Result<()> {
     log.flush()
 }
 
-fn failure(log: &mut File, message: &str) -> Box<dyn std::error::Error + Send + Sync> {
+fn failure(log: &mut File, message: &str) -> crate::manager::ManagerError {
     let _ = note(log, &format!("\nERROR: {message}\n"));
-    io::Error::other(message).into()
+    crate::manager::ManagerError::Failure(message.into())
 }
 
 #[cfg(test)]

@@ -13,6 +13,7 @@ use std::{
 
 mod config;
 mod delete;
+mod error;
 mod fsutil;
 mod info;
 mod job;
@@ -24,11 +25,12 @@ mod tests;
 mod util;
 
 pub use delete::DeleteAction;
+pub use error::ManagerError;
 pub use job::Job;
 pub use move_action::MoveAction;
 pub(crate) use util::{display_path, field, invalid, merge, read_json, write_atomic, write_json};
 
-pub type Result<T> = std::result::Result<T, Box<dyn std::error::Error + Send + Sync>>;
+pub type Result<T> = std::result::Result<T, ManagerError>;
 pub(crate) const HOST: &str = "ServerHostSettings.json";
 const GAME: &str = "ServerGameSettings.json";
 const ADMIN_LIST: &str = "adminlist.txt";
@@ -353,7 +355,7 @@ impl Manager {
         self.jobs.insert(
             job.id(),
             ActiveJob {
-                label: job.label().into(),
+                label: job.label(),
                 steamcmd: job.is_steamcmd(),
                 move_job: false,
             },
