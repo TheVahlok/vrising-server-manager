@@ -161,7 +161,7 @@ function initItems() {
                 copyStatus('item-status', message);
             }
         } catch (error) {
-            if (itemTarget === target) copyStatus('item-status', error.message, true);
+            if (itemTarget === target) copyError('item-status', error);
         } finally {
             if (itemTarget === target) {
                 itemSending = false;

@@ -16,7 +16,7 @@ mod updates;
 mod world_settings;
 
 use api::State;
-use manager::{Manager, Result};
+use manager::{Manager, ManagerError, Result};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use std::{
@@ -62,6 +62,13 @@ struct Answer {
     id: u64,
     result: Option<Value>,
     error: Option<String>,
+    /// True cuando el error probablemente requiere que el usuario intervenga
+    /// (corregir configuración, liberar un puerto, reparar datos); false cuando
+    /// reintentar puede alcanzar (timeouts, conexiones caídas).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    attention: Option<bool>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    error_kind: Option<&'static str>,
 }
 
 impl Answer {
@@ -71,11 +78,15 @@ impl Answer {
                 id,
                 result: Some(value),
                 error: None,
+                attention: None,
+                error_kind: None,
             },
             Err(error) => Self {
                 id,
                 result: None,
                 error: Some(error.to_string()),
+                attention: Some(error.requires_intervention()),
+                error_kind: Some(error.kind()),
             },
         }
     }
@@ -91,8 +102,118 @@ enum UiEvent {
     TrayOpen,
     TrayExit,
     TrayIconFailed,
-    WinControl(u64, String),
+    WinControl(u64, WindowCommand),
     WinResize(u64, ResizeDirection),
+}
+
+#[derive(Clone, Copy)]
+enum WindowCommand {
+    Minimize,
+    ToggleMax,
+    Close,
+    Drag,
+    State,
+}
+
+/// Comandos IPC que la página puede invocar. Todo lo que no es un comando de
+/// ventana/diálogo/sistema se despacha como llamada API al pool de workers.
+enum IpcRequest {
+    PickFolder(u64),
+    PickFile(u64),
+    InstallUpdate(u64),
+    Window(u64, WindowCommand),
+    Resize(u64, ResizeDirection),
+    Api {
+        id: u64,
+        path: String,
+        data: Option<Value>,
+    },
+}
+
+/// Tabla de rutas IPC: traduce el `path` stringly-typed del frontend al comando
+/// tipado que la ventana o el pool de API deben ejecutar.
+fn parse_ipc(call: Call) -> std::result::Result<IpcRequest, Answer> {
+    let invalid = |message: &str| {
+        Err(Answer::new(
+            call.id,
+            Err(ManagerError::Invalid(message.into())),
+        ))
+    };
+    Ok(match call.path.as_str() {
+        "pick-folder" => IpcRequest::PickFolder(call.id),
+        "pick-file" => IpcRequest::PickFile(call.id),
+        "updates/install" => IpcRequest::InstallUpdate(call.id),
+        "window/minimize" => IpcRequest::Window(call.id, WindowCommand::Minimize),
+        "window/toggle-max" => IpcRequest::Window(call.id, WindowCommand::ToggleMax),
+        "window/close" => IpcRequest::Window(call.id, WindowCommand::Close),
+        "window/drag" => IpcRequest::Window(call.id, WindowCommand::Drag),
+        "window/state" => IpcRequest::Window(call.id, WindowCommand::State),
+        "window/resize" => {
+            let direction = match call
+                .data
+                .as_ref()
+                .and_then(|data| data.get("dir"))
+                .and_then(Value::as_str)
+            {
+                Some("East") => ResizeDirection::East,
+                Some("North") => ResizeDirection::North,
+                Some("NorthEast") => ResizeDirection::NorthEast,
+                Some("NorthWest") => ResizeDirection::NorthWest,
+                Some("South") => ResizeDirection::South,
+                Some("SouthEast") => ResizeDirection::SouthEast,
+                Some("SouthWest") => ResizeDirection::SouthWest,
+                Some("West") => ResizeDirection::West,
+                _ => return invalid("Dirección de redimensión inválida."),
+            };
+            IpcRequest::Resize(call.id, direction)
+        }
+        _ => IpcRequest::Api {
+            id: call.id,
+            path: call.path,
+            data: call.data,
+        },
+    })
+}
+
+/// Llamada API encolada para el pool de workers. El handler IPC de WebView2 no
+/// puede bloquearse, así que cada request se responde desde un worker.
+struct ApiTask {
+    id: u64,
+    path: String,
+    data: Option<Value>,
+    startup: update_install::Startup,
+    state: State,
+    updates: Arc<Mutex<Option<updates::Update>>>,
+    proxy: tao::event_loop::EventLoopProxy<UiEvent>,
+}
+
+fn handle_api(task: ApiTask) {
+    let ApiTask {
+        id,
+        path,
+        data,
+        startup,
+        state,
+        updates,
+        proxy,
+    } = task;
+    let result = if path == "updates/check" {
+        updates::check().and_then(|update| {
+            let info = update.as_ref().map(updates::Update::info);
+            *updates
+                .lock()
+                .map_err(|_| ManagerError::Failure("Reiniciá el gestor.".into()))? = update;
+            Ok(json!({"current":updates::CURRENT,"update":info}))
+        })
+    } else if path == "updates/version" {
+        Ok(json!(updates::CURRENT))
+    } else if path == "updates/started" {
+        startup.started().map(|status| json!(status))
+    } else {
+        let method = if data.is_some() { "POST" } else { "GET" };
+        api::dispatch(&state, method, &path, data.unwrap_or_default())
+    };
+    let _ = proxy.send_event(UiEvent::Answer(Answer::new(id, result)));
 }
 
 struct InstanceLock(HANDLE);
@@ -260,7 +381,8 @@ fn run(home: PathBuf, isolated: bool, startup: update_install::Startup) -> Resul
         .with_inner_size(LogicalSize::new(1240.0, 800.0))
         .with_min_inner_size(LogicalSize::new(720.0, 560.0))
         .with_theme(Some(Theme::Dark))
-        .build(&event_loop)?;
+        .build(&event_loop)
+        .map_err(|error| ManagerError::Failure(error.to_string()))?;
     let mut context = WebContext::new(Some(home.join("WebView2")));
     let tray = tray::TrayIcon::install(event_loop.create_proxy(), window.hinstance() as _).ok();
     let request_proxy = event_loop.create_proxy();
@@ -269,6 +391,30 @@ fn run(home: PathBuf, isolated: bool, startup: update_install::Startup) -> Resul
     let update_state = Arc::clone(&available);
     let mut installing = false;
     let install_proxy = event_loop.create_proxy();
+    // Bounded pool for API calls: the Manager state is already serialized by a
+    // Mutex, so extra workers only parallelize blocking I/O (network checks,
+    // file copies, RCON). Four workers cover a single-user panel with headroom
+    // without growing one thread per request.
+    const IPC_WORKERS: usize = 4;
+    let (api_queue, api_rx) = std::sync::mpsc::channel::<ApiTask>();
+    let api_rx = Arc::new(Mutex::new(api_rx));
+    for index in 0..IPC_WORKERS {
+        let api_rx = Arc::clone(&api_rx);
+        let _ = thread::Builder::new()
+            .name(format!("ipc-api-{index}"))
+            .spawn(move || {
+                loop {
+                    let task = api_rx
+                        .lock()
+                        .unwrap_or_else(std::sync::PoisonError::into_inner)
+                        .recv();
+                    match task {
+                        Ok(task) => handle_api(task),
+                        Err(_) => break,
+                    }
+                }
+            });
+    }
     let webview_builder = WebViewBuilder::new_with_web_context(&mut context)
         .with_url("vrmanager://localhost/")
         .with_background_color((18, 9, 16, 255))
@@ -288,98 +434,54 @@ fn run(home: PathBuf, isolated: bool, startup: update_install::Startup) -> Resul
             let Ok(call) = serde_json::from_str::<Call>(request.body()) else {
                 return;
             };
-            if call.path == "pick-folder" {
-                let _ = request_proxy.send_event(UiEvent::PickFolder(call.id));
-                return;
-            }
-            if call.path == "pick-file" {
-                let _ = request_proxy.send_event(UiEvent::PickFile(call.id));
-                return;
-            }
-            if call.path == "updates/install" {
-                let _ = request_proxy.send_event(UiEvent::InstallUpdate(call.id));
-                return;
-            }
-            if matches!(
-                call.path.as_str(),
-                "window/minimize" | "window/toggle-max" | "window/close" | "window/drag" | "window/state"
-            ) {
-                let _ = request_proxy.send_event(UiEvent::WinControl(call.id, call.path));
-                return;
-            }
-            if call.path == "window/resize" {
-                let direction = match call
-                    .data
-                    .as_ref()
-                    .and_then(|data| data.get("dir"))
-                    .and_then(|value| value.as_str())
-                {
-                    Some("East") => Some(ResizeDirection::East),
-                    Some("North") => Some(ResizeDirection::North),
-                    Some("NorthEast") => Some(ResizeDirection::NorthEast),
-                    Some("NorthWest") => Some(ResizeDirection::NorthWest),
-                    Some("South") => Some(ResizeDirection::South),
-                    Some("SouthEast") => Some(ResizeDirection::SouthEast),
-                    Some("SouthWest") => Some(ResizeDirection::SouthWest),
-                    Some("West") => Some(ResizeDirection::West),
-                    _ => None,
-                };
-                match direction {
-                    Some(dir) => {
-                        let _ = request_proxy.send_event(UiEvent::WinResize(call.id, dir));
-                    }
-                    None => {
+            let request = match parse_ipc(call) {
+                Ok(request) => request,
+                Err(answer) => {
+                    let _ = request_proxy.send_event(UiEvent::Answer(answer));
+                    return;
+                }
+            };
+            match request {
+                IpcRequest::PickFolder(id) => {
+                    let _ = request_proxy.send_event(UiEvent::PickFolder(id));
+                }
+                IpcRequest::PickFile(id) => {
+                    let _ = request_proxy.send_event(UiEvent::PickFile(id));
+                }
+                IpcRequest::InstallUpdate(id) => {
+                    let _ = request_proxy.send_event(UiEvent::InstallUpdate(id));
+                }
+                IpcRequest::Window(id, command) => {
+                    let _ = request_proxy.send_event(UiEvent::WinControl(id, command));
+                }
+                IpcRequest::Resize(id, direction) => {
+                    let _ = request_proxy.send_event(UiEvent::WinResize(id, direction));
+                }
+                IpcRequest::Api { id, path, data } => {
+                    let task = ApiTask {
+                        id,
+                        path,
+                        data,
+                        startup: startup.clone(),
+                        state: Arc::clone(&request_state),
+                        updates: Arc::clone(&update_state),
+                        proxy: request_proxy.clone(),
+                    };
+                    if api_queue.send(task).is_err() {
                         let _ = request_proxy.send_event(UiEvent::Answer(Answer::new(
-                            call.id,
-                            Err(io::Error::other("Dirección de redimensión inválida.").into()),
+                            id,
+                            Err(ManagerError::Failure(
+                                "No hay trabajadores disponibles para responder.".into(),
+                            )),
                         )));
                     }
                 }
-                return;
             }
-            let startup = startup.clone();
-            let state = Arc::clone(&request_state);
-            let update_state = Arc::clone(&update_state);
-            let proxy = request_proxy.clone();
-            thread::spawn(move || {
-                if call.path == "updates/check" {
-                    let checked = updates::check().and_then(|update| {
-                        let info = update.as_ref().map(updates::Update::info);
-                        *update_state
-                            .lock()
-                            .map_err(|_| io::Error::other("Reiniciá el gestor."))? = update;
-                        Ok(json!({"current":updates::CURRENT,"update":info}))
-                    });
-                    let _ = proxy.send_event(UiEvent::Answer(Answer::new(call.id, checked)));
-                    return;
-                }
-                if call.path == "updates/version" {
-                    let _ = proxy.send_event(UiEvent::Answer(Answer::new(
-                        call.id,
-                        Ok(json!(updates::CURRENT)),
-                    )));
-                    return;
-                }
-                if call.path == "updates/started" {
-                    let result = startup.started().map(|status| json!(status));
-                    let _ = proxy.send_event(UiEvent::Answer(Answer::new(call.id, result)));
-                    return;
-                }
-                let method = if call.data.is_some() { "POST" } else { "GET" };
-                let answer = Answer::new(
-                    call.id,
-                    api::dispatch(
-                        &state,
-                        method,
-                        &format!("/api/{}", call.path),
-                        call.data.unwrap_or_default(),
-                    ),
-                );
-                let _ = proxy.send_event(UiEvent::Answer(answer));
-            });
         });
 
-    let webview = with_debug_browser_args(webview_builder).build(&window)?;
+    let webview = with_debug_browser_args(webview_builder)
+        .build(&window)
+        .map_err(|error| ManagerError::Failure(error.to_string()))?;
     window.set_visible(true);
     event_loop.run(move |event, _, control_flow| {
         let _ = &lock;
@@ -420,20 +522,20 @@ fn run(home: PathBuf, isolated: bool, startup: update_install::Startup) -> Resul
                     );
                 }
             }
-            Event::UserEvent(UiEvent::WinControl(id, action)) => {
-                match action.as_str() {
-                    "window/minimize" => window.set_minimized(true),
-                    "window/toggle-max" => {
+            Event::UserEvent(UiEvent::WinControl(id, command)) => {
+                match command {
+                    WindowCommand::Minimize => window.set_minimized(true),
+                    WindowCommand::ToggleMax => {
                         let next = !window.is_maximized();
                         window.set_maximized(next);
                     }
-                    "window/drag" => {
+                    WindowCommand::Drag => {
                         let _ = window.drag_window();
                     }
-                    "window/close" => {
+                    WindowCommand::Close => {
                         request_close(&window, &tray, installing, &state, control_flow);
                     }
-                    _ => {}
+                    WindowCommand::State => {}
                 }
                 if !matches!(*control_flow, ControlFlow::Exit) {
                     answer(
@@ -666,6 +768,36 @@ fn asset(request: &Request<Vec<u8>>) -> Response<std::borrow::Cow<'static, [u8]>
             "text/javascript; charset=utf-8",
             include_bytes!("../ui/app.js"),
         ),
+        "/core.js" => (
+            StatusCode::OK,
+            "text/javascript; charset=utf-8",
+            include_bytes!("../ui/core.js"),
+        ),
+        "/auto-shutdown.js" => (
+            StatusCode::OK,
+            "text/javascript; charset=utf-8",
+            include_bytes!("../ui/auto-shutdown.js"),
+        ),
+        "/network.js" => (
+            StatusCode::OK,
+            "text/javascript; charset=utf-8",
+            include_bytes!("../ui/network.js"),
+        ),
+        "/delete.js" => (
+            StatusCode::OK,
+            "text/javascript; charset=utf-8",
+            include_bytes!("../ui/delete.js"),
+        ),
+        "/move.js" => (
+            StatusCode::OK,
+            "text/javascript; charset=utf-8",
+            include_bytes!("../ui/move.js"),
+        ),
+        "/updates.js" => (
+            StatusCode::OK,
+            "text/javascript; charset=utf-8",
+            include_bytes!("../ui/updates.js"),
+        ),
         "/world.js" => (
             StatusCode::OK,
             "text/javascript; charset=utf-8",
@@ -747,7 +879,10 @@ mod ui_asset_tests {
     #[test]
     fn index_assets_are_served_with_strict_csp_and_no_inline_code() {
         let html = include_str!("../ui/index.html");
-        assert!(!html.contains(" style="), "HTML must not rely on inline style attributes");
+        assert!(
+            !html.contains(" style="),
+            "HTML must not rely on inline style attributes"
+        );
 
         let mut referenced = Vec::new();
         for attr in ["src=\"/", "href=\"/"] {
@@ -762,20 +897,30 @@ mod ui_asset_tests {
                 }
             }
         }
-        assert!(referenced.len() >= 8, "expected bundled scripts, styles and images: {referenced:?}");
+        assert!(
+            referenced.len() >= 8,
+            "expected bundled scripts, styles and images: {referenced:?}"
+        );
         for path in referenced {
             let request = Request::builder()
                 .uri(format!("{APP_ORIGIN}{path}"))
                 .body(Vec::new())
                 .unwrap();
             let response = asset(&request);
-            assert_eq!(response.status(), StatusCode::OK, "asset route missing: {path}");
+            assert_eq!(
+                response.status(),
+                StatusCode::OK,
+                "asset route missing: {path}"
+            );
             let csp = response
                 .headers()
                 .get("Content-Security-Policy")
                 .and_then(|value| value.to_str().ok())
                 .unwrap_or("");
-            assert!(csp.contains("default-src 'self'") && !csp.contains("unsafe-inline"), "CSP weakened: {csp}");
+            assert!(
+                csp.contains("default-src 'self'") && !csp.contains("unsafe-inline"),
+                "CSP weakened: {csp}"
+            );
             assert!(response.headers().get("Content-Type").is_some());
         }
     }

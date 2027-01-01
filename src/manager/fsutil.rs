@@ -81,7 +81,7 @@ pub(crate) fn tree_entries(root: &Path) -> Result<(BTreeSet<PathBuf>, BTreeSet<P
             } else if meta.is_file() {
                 files.insert(relative);
             } else {
-                return Err(invalid("Tipo de archivo no verificable en la copia.").into());
+                return Err(invalid("Tipo de archivo no verificable en la copia."));
             }
         }
         Ok(())
@@ -124,16 +124,14 @@ pub(crate) fn verify_tree_identical(source: &Path, target: &Path) -> Result<()> 
     if src_dirs != dst_dirs || src_files != dst_files {
         return Err(invalid(
             "La copia no contiene exactamente las mismas carpetas y archivos que el origen.",
-        )
-        .into());
+        ));
     }
     for relative in &src_files {
         if !files_identical(&source.join(relative), &target.join(relative))? {
             return Err(invalid(format!(
                 "El contenido de {} no coincide con la copia; no se toca el origen.",
                 relative.display()
-            ))
-            .into());
+            )));
         }
     }
     Ok(())

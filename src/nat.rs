@@ -83,7 +83,7 @@ pub fn classify_nat(observed: Option<Ipv4Addr>, wan: Option<Ipv4Addr>) -> NatAss
 fn random_transaction_id() -> io::Result<[u8; 12]> {
     let hex = crate::rcon::password()?;
     let mut id = [0u8; 12];
-    for (index, chunk) in hex.as_bytes()[..24].chunks_exact(2).enumerate() {
+    for (index, chunk) in hex.as_bytes()[..24].as_chunks::<2>().0.iter().enumerate() {
         id[index] = (hex_val(chunk[0]) << 4) | hex_val(chunk[1]);
     }
     Ok(id)

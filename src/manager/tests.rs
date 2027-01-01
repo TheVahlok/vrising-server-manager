@@ -73,7 +73,7 @@ fn new_instance_preparation_blocks_first_start_and_persists_completion() -> Resu
         Err(error) => error.to_string(),
     };
     assert!(start_error.contains("preparación inicial"));
-    assert!(matches!(manager.action(id, "enable-items", true), Err(_)));
+    assert!(manager.action(id, "enable-items", true).is_err());
 
     // A second instance can queue its SteamCMD installation while another one is running.
     manager.create(&json!({"name":"Dos"}))?;
@@ -259,7 +259,7 @@ fn delete_requires_confirmation_and_idle_preserves_files_and_never_reuses_ids() 
         crate::api::dispatch(
             &state,
             "POST",
-            &format!("/api/servers/{first}/delete"),
+            &format!("servers/{first}/delete"),
             json!({"confirmed": false, "deleteFiles": false}),
         )
         .is_err()
@@ -267,7 +267,7 @@ fn delete_requires_confirmation_and_idle_preserves_files_and_never_reuses_ids() 
     let removed = crate::api::dispatch(
         &state,
         "POST",
-        &format!("/api/servers/{first}/delete"),
+        &format!("servers/{first}/delete"),
         json!({"confirmed": true, "deleteFiles": false}),
     )?;
     assert!(removed["message"].as_str().unwrap().contains("conservaron"));
@@ -277,16 +277,16 @@ fn delete_requires_confirmation_and_idle_preserves_files_and_never_reuses_ids() 
     assert!(!home.0.join(format!("{first}.pid")).exists());
     {
         let manager = state.lock().unwrap();
-        assert!(manager.messages.get(&first).is_none());
-        assert!(manager.startup_logs.get(&first).is_none());
-        assert!(manager.jobs.get(&first).is_none());
+        assert!(!manager.messages.contains_key(&first));
+        assert!(!manager.startup_logs.contains_key(&first));
+        assert!(!manager.jobs.contains_key(&first));
     }
 
     // Retire the highest id while its files stay on disk: reopening must not recycle it.
     crate::api::dispatch(
         &state,
         "POST",
-        &format!("/api/servers/{second}/delete"),
+        &format!("servers/{second}/delete"),
         json!({"confirmed": true, "deleteFiles": false}),
     )?;
     assert!(s2.root.join("fixture-install.bin").is_file());
@@ -362,7 +362,7 @@ fn delete_managed_files_removes_staged_tree_without_following_inner_junctions() 
     let result = crate::api::dispatch(
         &state,
         "POST",
-        &format!("/api/servers/{one}/delete"),
+        &format!("servers/{one}/delete"),
         json!({"confirmed": true, "deleteFiles": true}),
     )?;
     assert_eq!(result.get("warning"), None);
@@ -413,7 +413,7 @@ fn delete_rejects_imported_external_paths_reparse_and_overlapping_data() -> Resu
         crate::api::dispatch(
             &Arc::new(Mutex::new(manager)),
             "POST",
-            &format!("/api/servers/{imported}/delete"),
+            &format!("servers/{imported}/delete"),
             json!({"confirmed": true, "deleteFiles": false}),
         )?;
         assert!(import_root.join("VRisingServer.exe").is_file());
@@ -637,7 +637,7 @@ fn custom_base_marker_controls_safe_delete_and_legacy_default_still_works() -> R
     crate::api::dispatch(
         &state,
         "POST",
-        &format!("/api/servers/{def_id}/delete"),
+        &format!("servers/{def_id}/delete"),
         json!({"confirmed": true, "deleteFiles": true}),
     )?;
     assert!(!def_server.root.exists());
@@ -645,7 +645,7 @@ fn custom_base_marker_controls_safe_delete_and_legacy_default_still_works() -> R
     crate::api::dispatch(
         &state,
         "POST",
-        &format!("/api/servers/{custom_id}/delete"),
+        &format!("servers/{custom_id}/delete"),
         json!({"confirmed": true, "deleteFiles": true}),
     )?;
     assert!(!custom.root.exists());
@@ -818,7 +818,7 @@ fn move_managed_preserves_all_and_rejects_overlap_and_reserved_targets() -> Resu
     let moved = crate::api::dispatch(
         &state,
         "POST",
-        &format!("/api/servers/{id}/move"),
+        &format!("servers/{id}/move"),
         json!({"confirmed": true, "baseFolder": display_path(&dest_base)}),
     )?;
     assert_eq!(moved["warning"], false, "unexpected warning: {moved}");
@@ -961,7 +961,7 @@ fn move_imported_internal_and_external_data_and_cross_volume_success() -> Result
     let r1 = crate::api::dispatch(
         &state,
         "POST",
-        &format!("/api/servers/{int_id}/move"),
+        &format!("servers/{int_id}/move"),
         json!({"confirmed": true, "baseFolder": display_path(&dest)}),
     )?;
     assert_eq!(r1["warning"], false);
@@ -992,7 +992,7 @@ fn move_imported_internal_and_external_data_and_cross_volume_success() -> Result
     let r2 = crate::api::dispatch(
         &state,
         "POST",
-        &format!("/api/servers/{ext_id}/move"),
+        &format!("servers/{ext_id}/move"),
         json!({"confirmed": true, "baseFolder": display_path(&dest)}),
     )?;
     assert_eq!(r2["warning"], false);
@@ -1081,7 +1081,7 @@ fn move_imported_data_equal_to_root_treats_data_as_internal() -> Result<()> {
     let moved = crate::api::dispatch(
         &state,
         "POST",
-        &format!("/api/servers/{id}/move"),
+        &format!("servers/{id}/move"),
         json!({"confirmed": true, "baseFolder": display_path(&dest)}),
     )?;
     assert_eq!(moved["warning"], false);

@@ -353,10 +353,10 @@ impl TunnelRegistry {
             let _ = self.persist_active();
         }
         for record in self.records.values_mut() {
-            if let Some(endpoint) = read_log_endpoint(&record.log_path, &mut record.log_offset) {
-                if record.detected_endpoint.as_deref() != Some(endpoint.as_str()) {
-                    record.detected_endpoint = Some(endpoint);
-                }
+            if let Some(endpoint) = read_log_endpoint(&record.log_path, &mut record.log_offset)
+                && record.detected_endpoint.as_deref() != Some(endpoint.as_str())
+            {
+                record.detected_endpoint = Some(endpoint);
             }
         }
     }
@@ -531,10 +531,10 @@ pub fn read_log_endpoint(log_path: &Path, offset: &mut u64) -> Option<String> {
     *offset += complete as u64;
     let mut found = None;
     for line in String::from_utf8_lossy(&bytes[..complete]).lines() {
-        if let Some(rest) = line.trim().strip_prefix("PUBLIC_UDP_ENDPOINT=") {
-            if let Some(endpoint) = parse_public_endpoint(rest) {
-                found = Some(endpoint);
-            }
+        if let Some(rest) = line.trim().strip_prefix("PUBLIC_UDP_ENDPOINT=")
+            && let Some(endpoint) = parse_public_endpoint(rest)
+        {
+            found = Some(endpoint);
         }
     }
     found

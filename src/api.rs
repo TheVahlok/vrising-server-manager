@@ -1,162 +1,200 @@
 use crate::{
     auto_shutdown,
-    manager::{Job, Manager, Result},
+    manager::{self, Job, Manager, Result},
     nat,
 };
 use serde_json::{Value, json};
 use std::{
     io,
     net::{Ipv4Addr, ToSocketAddrs},
-    sync::{Arc, Mutex},
+    sync::{Arc, Mutex, MutexGuard},
     thread,
 };
 
 pub type State = Arc<Mutex<Manager>>;
 
-pub fn dispatch(state: &State, method: &str, route: &str, input: Value) -> Result<Value> {
-    if (method, route) == ("GET", "/api/items") {
-        return Ok(json!(crate::items::catalog()));
-    }
-    let tokens: Vec<_> = route.trim_matches('/').split('/').collect();
-    if method == "POST"
-        && let ["api", "servers", id, "give-item"] = tokens.as_slice()
-    {
-        let gift = state
-            .lock()
-            .map_err(|_| io::Error::other("Reiniciá el panel."))?
-            .prepare_gift(id.parse()?, &input)?;
-        return gift.deliver();
-    }
-    if method == "POST"
-        && let ["api", "servers", id, "teleport"] = tokens.as_slice()
-    {
-        let teleport = state
-            .lock()
-            .map_err(|_| io::Error::other("Reiniciá el panel."))?
-            .prepare_teleport(id.parse()?, &input)?;
-        return teleport.execute();
-    }
-    if method == "POST"
-        && let ["api", "servers", id, "delete"] = tokens.as_slice()
-    {
-        let action = {
-            let mut manager = state
-                .lock()
-                .map_err(|_| io::Error::other("Reiniciá el panel."))?;
-            manager.prepare_delete(id.parse()?, &input)?
-        };
-        return action.run(state);
-    }
-    if method == "POST"
-        && let ["api", "servers", id, "move"] = tokens.as_slice()
-    {
-        let (id, source, action) = {
-            let mut manager = state
-                .lock()
-                .map_err(|_| io::Error::other("Reiniciá el panel."))?;
-            let id = id.parse()?;
-            let action = manager.prepare_move(id, &input)?;
-            let source = manager.server(id)?.root;
-            (id, source, action)
-        };
-        let result = action.run(state);
-        if let Ok(mut manager) = state.lock() {
-            manager.end_move_reservation(id, &source);
-        }
-        return result;
-    }
-    if method == "POST"
-        && let ["api", "servers", id, "network-check"] = tokens.as_slice()
-    {
-        return network_check(state, id.parse()?, &input);
-    }
-    if method == "POST"
-        && let ["api", "servers", id, "auto-shutdown"] = tokens.as_slice()
-    {
-        return auto_shutdown::schedule(state, id.parse()?, &input);
-    }
-    if method == "POST"
-        && let ["api", "servers", id, "auto-shutdown-cancel"] = tokens.as_slice()
-    {
-        return auto_shutdown::cancel(state, id.parse()?);
-    }
-    if method == "POST"
-        && let ["api", "servers", id, "rcon-check"] = tokens.as_slice()
-    {
-        return auto_shutdown::check_rcon_now(state, id.parse()?);
-    }
-    if method == "POST"
-        && let ["api", "servers", id, "rcon-fix"] = tokens.as_slice()
-    {
-        let id: u64 = id.parse()?;
-        if input["confirmed"] != true {
-            // First re-check live: if RCON already recovered (e.g. startup finished), never restart.
-            let live = auto_shutdown::check_rcon_now(state, id)?;
-            if live["state"] == "ok" {
-                return Ok(json!({
-                    "alreadyOk": true,
-                    "message": "RCON ya está respondiendo correctamente. No hizo falta reiniciar."
-                }));
-            }
-        }
-        let mut manager = state
-            .lock()
-            .map_err(|_| io::Error::other("Reiniciá el panel."))?;
-        return match auto_shutdown::prepare_rcon_fix(&mut manager, id, input["confirmed"] == true)?
-        {
-            auto_shutdown::RconFixOutcome::Done(value) => Ok(value),
-            auto_shutdown::RconFixOutcome::Restart(job) => {
-                spawn_job(state, &mut manager, job);
-                Ok(json!({
-                    "restarting": true,
-                    "message": "Ya corregimos RCON y estamos reiniciando el servidor con guardado. Cuando termine de volver y RCON responda, se habilita el apagado automático solo."
-                }))
-            }
-        };
-    }
-    let mut manager = state
+fn server_id(id: &str) -> Result<u64> {
+    id.parse()
+        .map_err(|_| manager::invalid("El identificador del servidor no es válido."))
+}
+
+fn lock(state: &State) -> Result<MutexGuard<'_, Manager>> {
+    state
         .lock()
-        .map_err(|_| io::Error::other("Reiniciá el panel."))?;
-    match (method, route) {
-        ("GET", "/api/servers") => return Ok(manager.list()),
-        ("POST", "/api/create") => {
+        .map_err(|_| manager::ManagerError::Failure("Reiniciá el panel.".into()))
+}
+
+/// Ruta API ya parseada: `dispatch` compara variantes en lugar de strings.
+enum Route {
+    Items,
+    Servers,
+    Create,
+    Import,
+    Server { id: u64, action: ServerAction },
+}
+
+enum ServerAction {
+    Details,
+    Players { write: bool },
+    Log { steam: bool },
+    Save,
+    Tunnel { write: bool },
+    OpenBackups,
+    Operation,
+    GiveItem,
+    Teleport,
+    Delete,
+    Move,
+    NetworkCheck,
+    AutoShutdown,
+    AutoShutdownCancel,
+    RconCheck,
+    RconFix,
+}
+
+fn parse_route(method: &str, path: &str) -> Result<Route> {
+    let tokens: Vec<_> = path.split('/').filter(|token| !token.is_empty()).collect();
+    let server = |action: ServerAction| -> Result<Route> {
+        match tokens.as_slice() {
+            ["servers", id, _] => Ok(Route::Server {
+                id: server_id(id)?,
+                action,
+            }),
+            _ => Err(manager::invalid("Ruta desconocida.")),
+        }
+    };
+    Ok(match (method, tokens.as_slice()) {
+        ("GET", ["items"]) => Route::Items,
+        ("GET", ["servers"]) => Route::Servers,
+        ("POST", ["create"]) => Route::Create,
+        ("POST", ["import"]) => Route::Import,
+        ("GET", ["servers", _, "details"]) => server(ServerAction::Details)?,
+        (_, ["servers", _, "players"]) => server(ServerAction::Players {
+            write: method == "POST",
+        })?,
+        ("GET", ["servers", _, "log"]) => server(ServerAction::Log { steam: false })?,
+        ("GET", ["servers", _, "steam-log"]) => server(ServerAction::Log { steam: true })?,
+        ("POST", ["servers", _, "save"]) => server(ServerAction::Save)?,
+        (_, ["servers", _, "tunnel"]) => server(ServerAction::Tunnel {
+            write: method == "POST",
+        })?,
+        ("POST", ["servers", _, "open-backups"]) => server(ServerAction::OpenBackups)?,
+        ("POST", ["servers", _, "action"]) => server(ServerAction::Operation)?,
+        ("POST", ["servers", _, "give-item"]) => server(ServerAction::GiveItem)?,
+        ("POST", ["servers", _, "teleport"]) => server(ServerAction::Teleport)?,
+        ("POST", ["servers", _, "delete"]) => server(ServerAction::Delete)?,
+        ("POST", ["servers", _, "move"]) => server(ServerAction::Move)?,
+        ("POST", ["servers", _, "network-check"]) => server(ServerAction::NetworkCheck)?,
+        ("POST", ["servers", _, "auto-shutdown"]) => server(ServerAction::AutoShutdown)?,
+        ("POST", ["servers", _, "auto-shutdown-cancel"]) => {
+            server(ServerAction::AutoShutdownCancel)?
+        }
+        ("POST", ["servers", _, "rcon-check"]) => server(ServerAction::RconCheck)?,
+        ("POST", ["servers", _, "rcon-fix"]) => server(ServerAction::RconFix)?,
+        _ => return Err(manager::invalid("Ruta desconocida.")),
+    })
+}
+
+pub fn dispatch(state: &State, method: &str, path: &str, input: Value) -> Result<Value> {
+    match parse_route(method, path)? {
+        Route::Items => Ok(json!(crate::items::catalog())),
+        Route::Servers => Ok(lock(state)?.list()),
+        Route::Create => {
+            let mut manager = lock(state)?;
             let created = manager.create(&input)?;
             let id = created["id"].as_u64().unwrap_or_default();
             let job = manager.install_job(id)?;
             spawn_job(state, &mut manager, job);
-            return Ok(json!({
+            Ok(json!({
                 "id": id,
                 "message": "Servidor creado. La preparación continúa en segundo plano."
+            }))
+        }
+        Route::Import => lock(state)?.import(&input),
+        Route::Server { id, action } => server_dispatch(state, id, action, input),
+    }
+}
+
+fn server_dispatch(state: &State, id: u64, action: ServerAction, input: Value) -> Result<Value> {
+    match action {
+        ServerAction::GiveItem => {
+            let gift = lock(state)?.prepare_gift(id, &input)?;
+            gift.deliver()
+        }
+        ServerAction::Teleport => {
+            let teleport = lock(state)?.prepare_teleport(id, &input)?;
+            teleport.execute()
+        }
+        ServerAction::Delete => {
+            let action = lock(state)?.prepare_delete(id, &input)?;
+            action.run(state)
+        }
+        ServerAction::Move => {
+            let (source, action) = {
+                let mut manager = lock(state)?;
+                let action = manager.prepare_move(id, &input)?;
+                let source = manager.server(id)?.root;
+                (source, action)
+            };
+            let result = action.run(state);
+            if let Ok(mut manager) = state.lock() {
+                manager.end_move_reservation(id, &source);
+            }
+            result
+        }
+        ServerAction::NetworkCheck => network_check(state, id, &input),
+        ServerAction::AutoShutdown => auto_shutdown::schedule(state, id, &input),
+        ServerAction::AutoShutdownCancel => auto_shutdown::cancel(state, id),
+        ServerAction::RconCheck => auto_shutdown::check_rcon_now(state, id),
+        ServerAction::RconFix => rcon_fix(state, id, input),
+        action => {
+            let mut manager = lock(state)?;
+            match action {
+                ServerAction::Details => manager.details(id),
+                ServerAction::Players { write: false } => manager.players(id),
+                ServerAction::Players { write: true } => manager.player_action(id, &input),
+                ServerAction::Log { steam } => manager.logs(id, steam),
+                ServerAction::Save => manager.save(id, &input),
+                ServerAction::Tunnel { write: false } => manager.tunnel_status(id),
+                ServerAction::Tunnel { write: true } => manager.save_tunnel_config(id, &input),
+                ServerAction::OpenBackups => manager.open_backups(id),
+                ServerAction::Operation => {
+                    let job = manager.action(
+                        id,
+                        manager::field(&input, "operation")?,
+                        input["restartConfirmed"] == true,
+                    )?;
+                    spawn_job(state, &mut manager, job);
+                    Ok(json!({"message":"Operación iniciada."}))
+                }
+                _ => unreachable!("server_dispatch covers every ServerAction"),
+            }
+        }
+    }
+}
+
+fn rcon_fix(state: &State, id: u64, input: Value) -> Result<Value> {
+    if input["confirmed"] != true {
+        // First re-check live: if RCON already recovered (e.g. startup finished), never restart.
+        let live = auto_shutdown::check_rcon_now(state, id)?;
+        if live["state"] == "ok" {
+            return Ok(json!({
+                "alreadyOk": true,
+                "message": "RCON ya está respondiendo correctamente. No hizo falta reiniciar."
             }));
         }
-        ("POST", "/api/import") => return manager.import(&input),
-        _ => {}
     }
-    if let ["api", "servers", id, action] = tokens.as_slice() {
-        let id = id.parse()?;
-        match (method, *action) {
-            ("GET", "details") => return manager.details(id),
-            ("GET", "players") => return manager.players(id),
-            ("POST", "players") => return manager.player_action(id, &input),
-            ("GET", "log") => return manager.logs(id, false),
-            ("GET", "steam-log") => return manager.logs(id, true),
-            ("POST", "save") => return manager.save(id, &input),
-            ("GET", "tunnel") => return manager.tunnel_status(id),
-            ("POST", "tunnel") => return manager.save_tunnel_config(id, &input),
-            ("POST", "open-backups") => return manager.open_backups(id),
-            ("POST", "action") => {
-                let job = manager.action(
-                    id,
-                    crate::manager::field(&input, "operation")?,
-                    input["restartConfirmed"] == true,
-                )?;
-                spawn_job(state, &mut manager, job);
-                return Ok(json!({"message":"Operación iniciada."}));
-            }
-            _ => {}
+    let mut manager = lock(state)?;
+    match auto_shutdown::prepare_rcon_fix(&mut manager, id, input["confirmed"] == true)? {
+        auto_shutdown::RconFixOutcome::Done(value) => Ok(value),
+        auto_shutdown::RconFixOutcome::Restart(job) => {
+            spawn_job(state, &mut manager, job);
+            Ok(json!({
+                "restarting": true,
+                "message": "Ya corregimos RCON y estamos reiniciando el servidor con guardado. Cuando termine de volver y RCON responda, se habilita el apagado automático solo."
+            }))
         }
     }
-    Err(io::Error::other("Ruta desconocida.").into())
 }
 
 fn network_check(state: &State, id: u64, input: &Value) -> Result<Value> {

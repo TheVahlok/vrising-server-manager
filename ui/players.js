@@ -56,7 +56,7 @@ function renderPlayerPlugin(target, prefix, retryRender) {
             await loadPlayers();
         } catch (error) {
             if (target.generation === generation && byId(prefix + '-dialog').open) {
-                copyStatus(prefix + '-status', error.message, true);
+                copyError(prefix + '-status', error);
             }
         } finally {
             preparingPlayerPlugin.delete(target.server);
@@ -69,7 +69,8 @@ function playerStatus(message, error = false) {
     const status = byId('players-status');
     status.textContent = message;
     status.hidden = !message;
-    status.classList.toggle('error', error);
+    status.classList.toggle('error', error === true || error === 'error');
+    status.classList.toggle('warning', error === 'warning');
 }
 
 function resetPlayers() {
@@ -247,7 +248,7 @@ function initPlayers() {
             });
             if (target.generation === generation) playerStatus(message);
         } catch (error) {
-            if (target.generation === generation) playerStatus(error.message, true);
+            if (target.generation === generation) playerStatus(error.message, apiErrorKind(error));
         } finally {
             if (playerChange === target) {
                 playerChange = null;

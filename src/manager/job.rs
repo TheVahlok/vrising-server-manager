@@ -183,14 +183,13 @@ impl Job {
             }
             // Only close the tunnel once server shutdown succeeded (helper also detects server exit).
             // If shutdown failed above, server is still running and keeps its tunnel access.
-            if matches!(self.operation.as_str(), "stop" | "restart" | "enable-items") {
-                if let Ok(mut tunnels) = self.tunnels.lock() {
-                    if let Err(error) = tunnels.stop_server(server.id) {
-                        pre_warnings.push(format!(
+            if matches!(self.operation.as_str(), "stop" | "restart" | "enable-items")
+                && let Ok(mut tunnels) = self.tunnels.lock()
+                && let Err(error) = tunnels.stop_server(server.id)
+            {
+                pre_warnings.push(format!(
                             "Servidor detenido, pero el cierre del túnel no se confirmó a tiempo: {error} Revisá Red y túnel."
                         ));
-                    }
-                }
             }
         }
         match self.operation.as_str() {

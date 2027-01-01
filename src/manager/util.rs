@@ -1,9 +1,9 @@
-use super::{Result, Server};
+use super::{ManagerError, Result, Server};
 use crate::process;
 use serde_json::Value;
 use std::{
     fs,
-    io::{self, Write},
+    io::Write,
     os::windows::fs::MetadataExt,
     path::{Path, PathBuf},
     time::{SystemTime, UNIX_EPOCH},
@@ -152,6 +152,6 @@ pub(crate) fn stamp() -> String {
         .as_nanos()
         .to_string()
 }
-pub(crate) fn invalid(message: impl Into<String>) -> Box<dyn std::error::Error + Send + Sync> {
-    io::Error::other(message.into()).into()
+pub(crate) fn invalid(message: impl Into<String>) -> ManagerError {
+    ManagerError::Invalid(message.into())
 }

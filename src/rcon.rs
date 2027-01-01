@@ -276,42 +276,36 @@ pub(crate) mod test_support {
                     .set_write_timeout(Some(Duration::from_secs(2)))
                     .unwrap();
                 let mut authed = false;
-                loop {
-                    match receive(&mut stream) {
-                        Ok((_id, kind, body)) => {
-                            let text = String::from_utf8_lossy(&body).into_owned();
-                            if kind == 3 {
-                                if opts.reject_password || text != password {
-                                    let _ = send(&mut stream, -1, 2, "");
-                                    break;
-                                }
-                                authed = true;
-                                if opts.extra_auth_empty {
-                                    let _ = send(&mut stream, 1, 0, "");
-                                }
-                                if send(&mut stream, 1, 2, "").is_err() {
-                                    break;
-                                }
-                            } else if kind == 2 && authed {
-                                commands_thread.lock().unwrap().push(text.clone());
-                                if opts.close_on_shutdown && text.starts_with("shutdown ") {
-                                    if let Some(cb) = &opts.on_shutdown {
-                                        cb();
-                                    }
-                                    break;
-                                }
-                                if _id == PACKET_ID_BARRIER {
-                                    if send(&mut stream, _id, 0, "1.1.0").is_err() {
-                                        break;
-                                    }
-                                } else if opts.reply_to_command
-                                    && send(&mut stream, _id, 0, "ok").is_err()
-                                {
-                                    break;
-                                }
-                            }
+                while let Ok((_id, kind, body)) = receive(&mut stream) {
+                    let text = String::from_utf8_lossy(&body).into_owned();
+                    if kind == 3 {
+                        if opts.reject_password || text != password {
+                            let _ = send(&mut stream, -1, 2, "");
+                            break;
                         }
-                        Err(_) => break,
+                        authed = true;
+                        if opts.extra_auth_empty {
+                            let _ = send(&mut stream, 1, 0, "");
+                        }
+                        if send(&mut stream, 1, 2, "").is_err() {
+                            break;
+                        }
+                    } else if kind == 2 && authed {
+                        commands_thread.lock().unwrap().push(text.clone());
+                        if opts.close_on_shutdown && text.starts_with("shutdown ") {
+                            if let Some(cb) = &opts.on_shutdown {
+                                cb();
+                            }
+                            break;
+                        }
+                        if _id == PACKET_ID_BARRIER {
+                            if send(&mut stream, _id, 0, "1.1.0").is_err() {
+                                break;
+                            }
+                        } else if opts.reply_to_command && send(&mut stream, _id, 0, "ok").is_err()
+                        {
+                            break;
+                        }
                     }
                 }
             }

@@ -511,6 +511,7 @@ dl.paths dd { margin: 2px 0 6px; }
 
 .copy-status { margin-top: 8px; color: var(--ok); font-size: 12.5px; }
 .copy-status.error { color: var(--danger); }
+.copy-status.warning { color: var(--warn); }
 .actions { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
 
 /* Red y túnel */
@@ -546,6 +547,7 @@ dl.paths dd { margin: 2px 0 6px; }
 #players-source { font-size: 12px; color: var(--muted); margin-bottom: 12px; }
 #players-status, #players-empty { margin: 10px 0; }
 #players-status.error { color: var(--danger); border-color: var(--danger-line); background: var(--danger-bg); }
+#players-status.warning { color: var(--warn); border-color: var(--warn-line); background: var(--warn-bg); }
 .players-list { border-top: 1px solid var(--line); }
 .player-row {
     display: flex;

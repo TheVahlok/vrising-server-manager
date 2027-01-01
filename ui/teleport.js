@@ -291,7 +291,7 @@ function initTeleport() {
             const {message} = await api('servers/' + target.server + '/teleport', request);
             if (teleportTarget === target) copyStatus('teleport-status', message);
         } catch (error) {
-            if (teleportTarget === target) copyStatus('teleport-status', error.message, true);
+            if (teleportTarget === target) copyError('teleport-status', error);
         } finally {
             if (teleportTarget === target) {
                 teleportSending = false;
