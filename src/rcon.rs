@@ -410,12 +410,18 @@ mod tests {
 
     #[test]
     fn shutdown_sends_command_without_waiting_for_reply() {
+        let (tx, rx) = std::sync::mpsc::channel();
         let server = spawn_mock(MockOpts {
             extra_auth_empty: true,
             close_on_shutdown: true,
+            on_shutdown: Some(std::sync::Arc::new(move || {
+                let _ = tx.send(());
+            })),
             ..Default::default()
         });
         shutdown(server.port, "pw").unwrap();
+        rx.recv_timeout(Duration::from_secs(2))
+            .expect("el mock no recibió el comando shutdown");
         assert_eq!(
             server.commands.lock().unwrap().as_slice(),
             &["shutdown 0 Apagado solicitado desde el panel".to_string()]
