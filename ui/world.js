@@ -309,7 +309,9 @@ worldForm.onsubmit = async event => {
         if (worldView === view) worldMessage(error.message);
     } finally {
         view.saving = false;
-        if (worldView === view || !worldView?.saving) worldGroups.inert = false;
+        if (worldView?.id === view.id) worldView.saving = false;
+        worldGroups.inert = Boolean(worldView?.saving);
         updateWorldToolbar(view);
+        if (worldView !== view && worldView?.id === view.id) updateWorldToolbar(worldView);
     }
 };
